@@ -1,5 +1,19 @@
 # Android Smart Scroll 개발 지침
 
+## 저장소 재복제 후 개발 환경 및 앱 복원
+
+- 개발 재개 시 [개발 환경 복원 문서](docs/development.md)를 먼저 확인함. SDK, `local.properties`, 서명 키는 저장소에 포함되지 않음.
+- `java -version`과 `JAVA_HOME`을 확인하고 JDK가 없으면 JDK 17을 설치함. 기존 Android SDK가 있으면 재사용함. 없으면 Android Studio의 SDK Manager 또는 공식 Android SDK Command-line Tools를 설치함. 가능하면 SDK를 프로젝트 외부에 보관함.
+- SDK Manager에서 누락된 패키지를 설치함. Windows 명령 예시는 아래와 같음. 라이선스 동의가 필요하면 사용자에게 확인함.
+
+```powershell
+sdkmanager.bat "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+```
+
+- 실제 SDK 경로를 `ANDROID_HOME` 또는 루트 `local.properties`의 `sdk.dir`에 지정함. 복원 문서의 Gradle Wrapper 명령으로 테스트와 빌드를 검증함.
+- 앱만 재설치할 때는 [최신 GitHub 릴리스](https://github.com/ghminx/Smart-Scroll/releases/latest)의 서명된 APK를 사용함. USB 설치 시 `adb devices`로 대상 기기를 확인하고 `adb install -r <APK경로>`로 설치함. 설치 후 접근성 서비스 연결과 자동 넘김 설정을 확인함.
+- 기존 배포본 업데이트용 키는 원래 개발 PC의 `%USERPROFILE%\.android\debug.keystore`임. 파일명만으로 동일 키로 판단하지 않고 기존 릴리스와 새 APK의 인증서 SHA-256을 `apksigner verify --print-certs`로 비교함. 키가 다르면 기존 키 백업부터 확인하고 사용자 동의 없이 앱을 삭제하거나 데이터를 초기화하지 않음. 개인 키와 비밀번호는 커밋하지 않음.
+
 ## 1. 현재 목표와 작업 범위
 
 첫 산출물은 **Smart Scroll Probe**임. YouTube Shorts와 Instagram Reels에서 Android 기본 API만으로 영상의 실제 재생 위치와 종료 또는 반복 시점을 신뢰할 수 있게 관측할 수 있는지 앱별로 검증함.
