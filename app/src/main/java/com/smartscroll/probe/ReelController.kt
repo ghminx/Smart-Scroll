@@ -20,9 +20,8 @@ class ReelController(private val service: AccessibilityService, private val log:
     private var waitingLength: Long? = null
     private var lastStatus = ""
 
-    fun observeProgress(length: Int, position: Int) {
+    fun observeProgress(length: Int, position: Int) =
         detector.observe(SystemClock.elapsedRealtime(), length.toLong(), position.toLong())
-    }
 
     fun interrupt(pageMoved: Boolean = false) {
         detector.reset()

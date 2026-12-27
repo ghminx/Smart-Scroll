@@ -67,6 +67,24 @@ class ReelEndTest {
             assertFalse(step(p, 50517))
     }
 
+    @Test fun restartEventRequiresLiveBarAndFiresOnce() {
+        assertFalse(step(44000))
+        assertFalse(detector.observe(850, 44820, 44545))
+        assertFalse(detector.observe(950, 44820, 44645))
+        assertTrue(detector.observe(1200, 44820, 75))
+        assertTrue(detector.sample(1210, 44820, 75))
+        assertFalse(detector.sample(1410, 44820, 275))
+    }
+
+    @Test fun staleRestartAndRewind() {
+        assertFalse(step(44000))
+        detector.observe(800, 44820, 44600)
+        detector.observe(900, 44820, 44700)
+        assertFalse(detector.observe(910, 44820, 320))
+        assertFalse(detector.observe(1400, 44820, 50))
+        assertFalse(detector.sample(1410, 44820, 50))
+    }
+
     @Test fun earlyConfirmationAfterWrap() {
         approach()
         assertFalse(step(174))

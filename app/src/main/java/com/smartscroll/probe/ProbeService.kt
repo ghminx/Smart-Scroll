@@ -148,7 +148,11 @@ class ProbeService : AccessibilityService() {
         if (pkg == "com.instagram.android" && event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             event.itemCount >= 3000 && event.currentItemIndex in 0..event.itemCount &&
             event.source?.let(::resourceId) == "scrubber") {
-            reels.observeProgress(event.itemCount, event.currentItemIndex)
+            if (reels.observeProgress(event.itemCount, event.currentItemIndex)) {
+                log("reelRestart position=${event.currentItemIndex}")
+                handler.removeCallbacks(tick)
+                handler.post(tick)
+            }
             if (event.itemCount - event.currentItemIndex <= 500)
                 log("progressEvent length=${event.itemCount} position=${event.currentItemIndex}")
         }
