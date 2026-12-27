@@ -123,6 +123,12 @@ class ProbeService : AccessibilityService() {
         if (pkg != target) return
         log("event=${AccessibilityEvent.eventTypeToString(event.eventType)} uptimeMs=${event.eventTime}")
         if (event.eventType in interactions) {
+            // 릴스 내부의 자막·목록 등에서도 스크롤 이벤트가 발생하므로 페이지 이동과 구분
+            if (autoMode && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                val source = event.source?.let(::resourceId)
+                log("scrollSource=$source dy=${event.scrollDeltaY} dx=${event.scrollDeltaX}")
+                if (source != "clips_viewer_view_pager" && event.scrollDeltaY == 0) return
+            }
             reels.interrupt()
             media.interaction = true
             bars.clear()
