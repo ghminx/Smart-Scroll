@@ -9,7 +9,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.SystemClock
 
-class MediaProbe(context: Context, private val log: (String) -> Unit, private val status: (String) -> Unit) {
+class MediaProbe(context: Context, private val log: (String) -> Unit) {
     private val access = ComponentName(context, SessionAccess::class.java)
     private val manager = context.getSystemService(MediaSessionManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
@@ -30,7 +30,6 @@ class MediaProbe(context: Context, private val log: (String) -> Unit, private va
         stop()
         target = app
         if (!notifications.isNotificationListenerAccessGranted(access)) {
-            status("권한 없음")
             log("media=permission_missing")
             return
         }
@@ -40,7 +39,6 @@ class MediaProbe(context: Context, private val log: (String) -> Unit, private va
             select(manager.getActiveSessions(access))
         } catch (_: SecurityException) {
             stop()
-            status("접근 불가")
             log("media=access_denied")
         }
     }
@@ -50,7 +48,6 @@ class MediaProbe(context: Context, private val log: (String) -> Unit, private va
         val selected = matching.singleOrNull()
         if (selected == null) {
             detach()
-            status(if (matching.isEmpty()) "미관측" else "여러 세션 감지")
             log(if (matching.isEmpty()) "media=no_session" else "media=ambiguous count=${matching.size}")
             return
         }
@@ -69,7 +66,6 @@ class MediaProbe(context: Context, private val log: (String) -> Unit, private va
             override fun onSessionDestroyed() {
                 if (controller === selected) {
                     detach()
-                    status("연결 종료")
                     log("media=destroyed")
                 }
             }
@@ -88,11 +84,6 @@ class MediaProbe(context: Context, private val log: (String) -> Unit, private va
             fraction(position.toDouble(), 0.0, duration.toDouble()) else null
         val changed = if (previousId != null && id != null) previousId != id else null
         val playing = state?.state == PlaybackState.STATE_PLAYING
-        status(when {
-            state == null || state.state == PlaybackState.STATE_NONE -> "재생 상태 미제공"
-            position == null -> "위치 미제공"
-            else -> "보고 위치 ${position / 1000}초"
-        })
         val duplicate = state != null && id == previousId && !interaction &&
             state.lastPositionUpdateTime == lastState?.lastPositionUpdateTime &&
             state.position == lastState?.position && state.state == lastState?.state
@@ -109,7 +100,6 @@ class MediaProbe(context: Context, private val log: (String) -> Unit, private va
     fun tick() {
         if (listening && !notifications.isNotificationListenerAccessGranted(access)) {
             stop()
-            status("권한 해제")
             log("media=permission_revoked")
             return
         }

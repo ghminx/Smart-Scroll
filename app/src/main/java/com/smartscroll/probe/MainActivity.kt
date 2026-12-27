@@ -9,7 +9,7 @@ import android.provider.Settings
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.view.WindowInsets
+
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -30,11 +30,14 @@ class MainActivity : Activity() {
     private lateinit var state: TextView
     private lateinit var hint: TextView
     private lateinit var toggle: Button
-    private lateinit var auto: Button
+
+    private lateinit var delay: Button
+    private val settings by lazy { getSharedPreferences("reels", MODE_PRIVATE) }
+    private val durations = listOf(0, 30, 60, 90, 120)
+
+    private fun durationLabel(seconds: Int) = if (seconds == 0) "사용 안 함" else "${seconds}초"
     private lateinit var access: Button
     private lateinit var notification: Button
-    private lateinit var youtube: TextView
-    private lateinit var instagram: TextView
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
@@ -85,23 +88,14 @@ class MainActivity : Activity() {
                 insets
             }
         }
-        panel.label("Smart Scroll Probe", 23, ink, true)
+        panel.label("Smart Scroll", 24, ink, true)
         panel.card(ink).apply {
             state = label("", 21, mint, true)
             hint = label("", 14, Color.WHITE)
-            auto = control {
-                ProbeService.current?.startReels()
-                render()
-            }.apply {
-                setText(R.string.start_reels)
-                gravity = Gravity.CENTER
-                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-                background = shape(mint, 14)
-            }
             toggle = control {
                 val service = ProbeService.current
                 if (service == null) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                else service.setExperiment(!service.running)
+                else service.setEnabled(!service.running)
                 render()
             }.apply {
                 gravity = Gravity.CENTER
@@ -109,20 +103,34 @@ class MainActivity : Activity() {
             }
         }
         panel.card().apply {
-            label("권한 설정", 17, ink, true)
-            access = control { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            notification = control { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-            label("접근성으로 진행 바와 화면 변화를 확인합니다. 알림 접근은 미디어 재생 정보 조회에만 사용합니다.", 13, muted)
+            label("자동 넘김 대상", 17, ink, true)
+            label("Instagram 릴스", 15, teal, true)
+            label("영상이 끝나고 처음부터 다시 재생되면 넘겨요.", 14, muted)
+            label("YouTube 쇼츠", 15, teal, true)
+            label("재생 시간이 표시되는 쇼츠는 영상이 끝나면 넘겨요.", 14, muted)
         }
         panel.card().apply {
-            label("최근 관측", 17, ink, true)
-            label("YouTube", 15, teal, true)
-            youtube = label("", 14, muted)
-            label("Instagram", 15, teal, true)
-            instagram = label("", 14, muted)
-            label("앱별 마지막 방문 기준입니다. 진행률 초기화에는 직접 탐색한 경우도 포함될 수 있습니다.", 12, muted)
+            label("재생 막대가 없는 릴스", 17, ink, true)
+            delay = control {
+                val selected = durations.indexOf(settings.getInt("idleSeconds", 90))
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("조작이 없을 때 자동 넘김")
+                    .setSingleChoiceItems(durations.map(::durationLabel).toTypedArray(), selected) { dialog, index ->
+                        settings.edit().putInt("idleSeconds", durations[index]).apply()
+                        ProbeService.current?.updateDelay(durations[index])
+                        dialog.dismiss()
+                        render()
+                    }.show()
+            }
+            label("사진이나 슬라이드도 설정한 시간 동안 조작이 감지되지 않으면 넘어가요. 일시정지 중에도 넘어갈 수 있어요.", 13, muted)
         }
-        panel.label("자동 넘김은 Instagram Reels에서만 동작합니다.", 12, muted)
+        panel.card().apply {
+            label("휴대폰 권한", 17, ink, true)
+            access = control { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            label("화면에서 재생 막대를 찾고 다음 영상으로 넘기려면 필요해요. 설치된 앱에서 Smart Scroll을 켜 주세요.", 14, muted)
+            notification = control { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            label("휴대폰이 제공하는 재생 시간과 상태를 확인할 때만 써요. 알림 내용은 읽지 않아요. 꺼도 자동 넘김은 작동해요.", 14, muted)
+        }
         setContentView(scroll)
     }
 
@@ -142,29 +150,24 @@ class MainActivity : Activity() {
         val allowed = getSystemService(NotificationManager::class.java)
             .isNotificationListenerAccessGranted(ComponentName(this, SessionAccess::class.java))
         val running = service?.running == true
-        auto.visibility = if (service != null && !running) android.view.View.VISIBLE else android.view.View.GONE
-        access.text = if (service == null) "접근성     ·     연결 필요    ›" else "접근성     ·     연결됨    ›"
-        notification.text = if (allowed) "알림 접근     ·     허용됨    ›" else "알림 접근     ·     선택 사항    ›"
+        delay.text = getString(R.string.idle_delay, durationLabel(settings.getInt("idleSeconds", 90)))
+        access.text = if (service == null) "접근성  ·  필수  ·  꺼짐    ›" else "접근성  ·  필수  ·  켜짐    ›"
+        notification.text = if (allowed) "알림 접근  ·  선택  ·  켜짐    ›" else "알림 접근  ·  선택  ·  꺼짐    ›"
         state.text = when {
-            service == null -> "접근성을 연결해 주세요"
-            service.autoMode -> "Reels 자동 넘김 대기 중"
-            running -> "관측 중"
-            else -> "관측 준비 완료"
+            service == null -> "먼저 접근성을 켜 주세요"
+            running -> "자동 넘김 켜짐"
+            else -> "자동 넘김 꺼짐"
         }
         hint.text = when {
-            service == null -> "설치된 앱에서 Smart Scroll Probe를 켜 주세요."
-            running -> "Shorts 또는 Reels를 시청한 뒤 여기로 돌아오면 관측 결과를 볼 수 있어요."
-            service.autoMode -> "Instagram에서 릴스를 열어 주세요. 앱을 나가면 자동 넘김이 중지됩니다."
-            else -> "자동 넘김을 시작한 뒤 Instagram에서 릴스를 여세요. 관측만 할 때는 화면을 조작하지 않습니다."
+            service == null -> "설치된 앱에서 Smart Scroll을 켜면 다음 영상으로 넘길 수 있어요."
+            running -> "다른 앱에서는 잠시 멈춰요. 화면을 끄거나 아래 버튼을 누르면 종료돼요."
+            else -> "한 번 시작하면 앱을 옮길 때마다 다시 켤 필요가 없어요."
         }
         toggle.text = when {
             service == null -> "접근성 설정 열기"
-            running -> "중지"
-            else -> "관측만 시작"
+            running -> "자동 넘김 중지"
+            else -> "자동 넘김 시작"
         }
-        toggle.background = shape(Color.WHITE, 14)
-        fun summary(pkg: String) = service?.observations?.get(pkg)?.summary() ?: "아직 관측한 화면이 없습니다."
-        youtube.text = summary("com.google.android.youtube")
-        instagram.text = summary("com.instagram.android")
+        toggle.background = shape(if (running) Color.WHITE else mint, 14)
     }
 }

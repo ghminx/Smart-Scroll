@@ -25,34 +25,22 @@ class ProbeService : AccessibilityService() {
 
     var running = false
         private set
-    var autoMode = false
-        private set
     private val reels = ReelController(this, ::log)
 
-    fun startReels() {
-        setExperiment(true)
-        autoMode = true
+    fun updateDelay(seconds: Int) {
+        reels.idleSeconds = seconds
+    }
+
+    fun setEnabled(enabled: Boolean) {
+        running = enabled
+        if (enabled) updateDelay(getSharedPreferences("reels", MODE_PRIVATE).getInt("idleSeconds", 90))
+        else leave()
+        onChange?.invoke()
     }
     private var app: String? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val media by lazy { MediaProbe(this, ::log) { status -> latest?.media = status } }
-    class Observation {
-        var media = "확인 중"
-        var barFound = false
-        var percent: Int? = null
-        var resets = 0
-        var scrolls = 0
-
-        fun summary(): String {
-            val bar = percent?.let { "마지막 진행률 $it%" }
-                ?: if (barFound) "진행 값 미제공" else "진행 바 미관측"
-            return "$bar  ·  초기화 후보 ${resets}회\n미디어 세션  ·  $media" +
-                if (scrolls > 0) "\n자동 넘김 요청 ${scrolls}회" else ""
-        }
-    }
-
-    val observations = linkedMapOf<String, Observation>()
-    private val latest get() = observations[app]
+    private val shorts = ShortsController(this, ::log)
+    private val media by lazy { MediaProbe(this, ::log) }
     private var lastScan = 0L
     private var dirty = false
     private val bars = mutableListOf<Bar>()
@@ -71,21 +59,17 @@ class ProbeService : AccessibilityService() {
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (autoMode) setExperiment(false) else leave()
+            setEnabled(false)
         }
     }
 
     override fun onServiceConnected() {
+        serviceInfo = serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        }
         if (current !== this) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         current = this
         onChange?.invoke()
-    }
-
-    fun setExperiment(enabled: Boolean) {
-        autoMode = false
-        if (enabled && !running) observations.clear()
-        if (!enabled) leave()
-        running = enabled
     }
 
     fun refreshAccess() {
@@ -110,11 +94,11 @@ class ProbeService : AccessibilityService() {
         if (pkg !in targets && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val root = activeRoot() ?: return leave()
         val target = root.packageName.toString()
-        if (autoMode && target != "com.instagram.android") return leave()
+
         if (app != target) {
             if (app != null) leave()
             app = target
-            observations[target] = Observation()
+
             log("window=entered screen=unknown")
             media.start(target)
             scan(root)
@@ -123,13 +107,17 @@ class ProbeService : AccessibilityService() {
         if (pkg != target) return
         log("event=${AccessibilityEvent.eventTypeToString(event.eventType)} uptimeMs=${event.eventTime}")
         if (event.eventType in interactions) {
+            var pageMoved = false
             // 릴스 내부의 자막·목록 등에서도 스크롤 이벤트가 발생하므로 페이지 이동과 구분
-            if (autoMode && event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
                 val source = event.source?.let(::resourceId)
                 log("scrollSource=$source dy=${event.scrollDeltaY} dx=${event.scrollDeltaX}")
-                if (source != "clips_viewer_view_pager" && event.scrollDeltaY == 0) return
+                pageMoved = source == "clips_viewer_view_pager" && kotlin.math.abs(event.scrollDeltaY) > 1
+                if (source != "clips_viewer_view_pager" && event.scrollDeltaY == 0 &&
+                    source != "clips_carousel_viewpager") return
             }
-            reels.interrupt()
+            shorts.reset()
+            reels.interrupt(pageMoved)
             media.interaction = true
             bars.clear()
         }
@@ -140,8 +128,9 @@ class ProbeService : AccessibilityService() {
         override fun run() {
             val root = activeRoot() ?: return leave()
             if (root.packageName.toString() != app) return leave()
-            if (autoMode && reels.tick(root)) latest?.let { it.scrolls++ }
-            if (autoMode && reels.exited) return leave()
+
+            if (app == "com.instagram.android") reels.tick(root)
+
             media.tick()
             val age = SystemClock.elapsedRealtime() - lastScan
             if (dirty && age >= 2000) scan(root)
@@ -151,6 +140,12 @@ class ProbeService : AccessibilityService() {
                     continue
                 }
                 read(bar, false)
+            }
+            if (app == "com.google.android.youtube") {
+                val seek = bars.singleOrNull {
+                    it.node.isVisibleToUser && it.node.className == "android.widget.SeekBar"
+                }
+                shorts.tick(root, seek?.node)
             }
             handler.postDelayed(this, 500)
         }
@@ -191,11 +186,6 @@ class ProbeService : AccessibilityService() {
         if (!initial && value == bar.last) return
         bar.last = value
         val signal = bar.progress.sample(SystemClock.elapsedRealtime(), value, null, null, false)
-        if (node.isVisibleToUser) latest?.apply {
-            barFound = true
-            if (value != null) percent = (value * 100).toInt()
-            if (signal == "reset_candidate") resets++
-        }
         val bounds = Rect().also(node::getBoundsInScreen)
         val type = node.className?.toString()?.takeIf(classNamePattern::matches)
         log("ui class=$type id=${resourceId(node)} visible=${node.isVisibleToUser} " +
@@ -204,11 +194,8 @@ class ProbeService : AccessibilityService() {
     }
 
     private fun leave() {
-        if (autoMode && app != null) {
-            autoMode = false
-            running = false
-        }
         reels.clear()
+        shorts.clear()
         handler.removeCallbacksAndMessages(null)
         if (app != null) {
             media.stop()
@@ -219,10 +206,10 @@ class ProbeService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = leave()
+    override fun onInterrupt() = setEnabled(false)
 
     private fun disconnect() {
-        setExperiment(false)
+        setEnabled(false)
         if (current === this) {
             unregisterReceiver(screenOff)
             current = null
