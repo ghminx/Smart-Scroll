@@ -9,7 +9,7 @@ import android.provider.Settings
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-
+import android.widget.ImageView
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -23,7 +23,7 @@ class SessionAccess : NotificationListenerService() {
 }
 
 class MainActivity : Activity() {
-    private val ink = Color.parseColor("#102D3D")
+    private val ink by lazy { getColor(R.color.brand_navy) }
     private val muted = Color.parseColor("#506672")
     private val teal = Color.parseColor("#006D62")
     private val mint = Color.parseColor("#7DF2D1")
@@ -83,18 +83,26 @@ class MainActivity : Activity() {
             setOnApplyWindowInsetsListener { _, insets ->
                 @Suppress("DEPRECATION")
                 val safe = insets.systemWindowInsets
-                panel.setPadding(dp(18) + safe.left, dp(14) + safe.top,
-                    dp(18) + safe.right, dp(22) + safe.bottom)
+                setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                panel.setPadding(dp(18), dp(14), dp(18), dp(22))
                 insets
             }
         }
-        panel.label("Smart Scroll", 24, ink, true)
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_scroll)
+            background = shape(ink, 13)
+        }, dp(42), dp(42))
+        header.label("Smart Scroll", 23, ink, true).setPadding(dp(12), 0, 0, 0)
+        panel.addView(header)
         panel.card(ink).apply {
             state = label("", 21, mint, true)
             hint = label("", 14, Color.WHITE)
             toggle = control {
                 val service = ProbeService.current
-                if (service == null) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                if (service == null && settings.getBoolean("enabled", false))
+                    settings.edit().putBoolean("enabled", false).apply()
+                else if (service == null) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 else service.setEnabled(!service.running)
                 render()
             }.apply {
@@ -122,14 +130,14 @@ class MainActivity : Activity() {
                         render()
                     }.show()
             }
-            label("사진이나 슬라이드도 설정한 시간 동안 조작이 감지되지 않으면 넘어가요. 일시정지 중에도 넘어갈 수 있어요.", 13, muted)
+            label("사진과 슬라이드도 조작이 없으면 넘어가요. 일시정지 중에도 적용될 수 있어요.", 13, muted)
         }
         panel.card().apply {
             label("휴대폰 권한", 17, ink, true)
             access = control { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            label("화면에서 재생 막대를 찾고 다음 영상으로 넘기려면 필요해요. 설치된 앱에서 Smart Scroll을 켜 주세요.", 14, muted)
+            label("재생 막대를 읽고 다음 영상으로 넘길 때 필요해요.", 14, muted)
             notification = control { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-            label("휴대폰이 제공하는 재생 시간과 상태를 확인할 때만 써요. 알림 내용은 읽지 않아요. 꺼도 자동 넘김은 작동해요.", 14, muted)
+            label("재생 상태 진단용이에요. 알림 내용은 읽지 않으며 꺼도 자동 넘김은 작동해요.", 14, muted)
         }
         setContentView(scroll)
     }
@@ -149,23 +157,25 @@ class MainActivity : Activity() {
         val service = ProbeService.current
         val allowed = getSystemService(NotificationManager::class.java)
             .isNotificationListenerAccessGranted(ComponentName(this, SessionAccess::class.java))
-        val running = service?.running == true
+        val running = service?.running ?: settings.getBoolean("enabled", false)
         delay.text = getString(R.string.idle_delay, durationLabel(settings.getInt("idleSeconds", 90)))
         access.text = if (service == null) "접근성  ·  필수  ·  꺼짐    ›" else "접근성  ·  필수  ·  켜짐    ›"
         notification.text = if (allowed) "알림 접근  ·  선택  ·  켜짐    ›" else "알림 접근  ·  선택  ·  꺼짐    ›"
         state.text = when {
+            service == null && running -> "접근성 연결 대기 중"
             service == null -> "먼저 접근성을 켜 주세요"
             running -> "자동 넘김 켜짐"
             else -> "자동 넘김 꺼짐"
         }
         hint.text = when {
+            service == null && running -> "접근성을 켜면 자동 넘김이 다시 시작돼요."
             service == null -> "설치된 앱에서 Smart Scroll을 켜면 다음 영상으로 넘길 수 있어요."
-            running -> "다른 앱에서는 잠시 멈춰요. 화면을 끄거나 아래 버튼을 누르면 종료돼요."
+            running -> "화면이 잠기면 잠시 멈춰요. 재부팅 후에도 잠금을 풀면 다시 작동해요."
             else -> "한 번 시작하면 앱을 옮길 때마다 다시 켤 필요가 없어요."
         }
         toggle.text = when {
-            service == null -> "접근성 설정 열기"
             running -> "자동 넘김 중지"
+            service == null -> "접근성 설정 열기"
             else -> "자동 넘김 시작"
         }
         toggle.background = shape(if (running) Color.WHITE else mint, 14)

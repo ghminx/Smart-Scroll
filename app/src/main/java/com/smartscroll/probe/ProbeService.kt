@@ -32,9 +32,15 @@ class ProbeService : AccessibilityService() {
     }
 
     fun setEnabled(enabled: Boolean) {
-        running = enabled
-        if (enabled) updateDelay(getSharedPreferences("reels", MODE_PRIVATE).getInt("idleSeconds", 90))
-        else leave()
+        getSharedPreferences("reels", MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply()
+        restore()
+    }
+
+    private fun restore() {
+        val settings = getSharedPreferences("reels", MODE_PRIVATE)
+        running = settings.getBoolean("enabled", false)
+        updateDelay(settings.getInt("idleSeconds", 90))
+        if (running) resumeActiveWindow() else leave()
         onChange?.invoke()
     }
     private var app: String? = null
@@ -57,9 +63,9 @@ class ProbeService : AccessibilityService() {
         var last: Double? = null
     }
 
-    private val screenOff = object : BroadcastReceiver() {
+    private val screenState = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            setEnabled(false)
+            if (intent.action == Intent.ACTION_SCREEN_OFF) leave() else resumeActiveWindow()
         }
     }
 
@@ -67,9 +73,13 @@ class ProbeService : AccessibilityService() {
         serviceInfo = serviceInfo.apply {
             flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
-        if (current !== this) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        if (current !== this) registerReceiver(screenState, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        })
         current = this
-        onChange?.invoke()
+        restore()
     }
 
     fun refreshAccess() {
@@ -78,6 +88,7 @@ class ProbeService : AccessibilityService() {
     }
 
     private fun log(message: String) {
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val target = app ?: return
         Log.i("SmartScrollProbe", "ms=${SystemClock.elapsedRealtime()} app=$target $message")
     }
@@ -88,10 +99,7 @@ class ProbeService : AccessibilityService() {
         return rootInActiveWindow?.takeIf { it.packageName?.toString() in targets }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (!running) return
-        val pkg = event.packageName?.toString()
-        if (pkg !in targets && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+    private fun resumeActiveWindow() {
         val root = activeRoot() ?: return leave()
         val target = root.packageName.toString()
 
@@ -104,7 +112,14 @@ class ProbeService : AccessibilityService() {
             scan(root)
             handler.postDelayed(tick, 500)
         }
-        if (pkg != target) return
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (!running) return
+        val pkg = event.packageName?.toString()
+        if (pkg !in targets && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        resumeActiveWindow()
+        if (app == null || pkg != app) return
         log("event=${AccessibilityEvent.eventTypeToString(event.eventType)} uptimeMs=${event.eventTime}")
         if (event.eventType in interactions) {
             var pageMoved = false
@@ -206,12 +221,13 @@ class ProbeService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = setEnabled(false)
+    override fun onInterrupt() = leave()
 
     private fun disconnect() {
-        setEnabled(false)
+        running = false
+        leave()
         if (current === this) {
-            unregisterReceiver(screenOff)
+            unregisterReceiver(screenState)
             current = null
             onChange?.invoke()
         }
