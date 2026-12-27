@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 class ReelController(private val service: AccessibilityService, private val log: (String) -> Unit) {
     private val detector = ReelEnd()
+    val confirmingLoop get() = detector.pending
     private val idle = IdleTimer()
     var idleSeconds = 90
         set(value) {

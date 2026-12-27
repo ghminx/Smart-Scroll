@@ -30,9 +30,6 @@ class MainActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var toggle: Button
     private lateinit var sleep: Button
-    private lateinit var floating: Button
-    private lateinit var size: Button
-    private lateinit var opacity: Button
 
     private fun choose(title: String, options: List<Int>, current: Int, unit: String, save: (Int) -> Unit) {
         val labels = options.map { if (it == 0) "사용 안 함" else "$it$unit" }
@@ -130,6 +127,9 @@ class MainActivity : Activity() {
                     ProbeService.current?.setSleep(it)
                 }
             }
+        }
+        panel.card().apply {
+            label("빠른 설정 버튼  ·  선택", 17, ink, true)
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 control {
                     getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
@@ -146,22 +146,7 @@ class MainActivity : Activity() {
                     }
                 }.text = "빠른 설정에 버튼 추가    ＋"
             } else label("빠른 설정 편집에서 Smart Scroll을 추가하세요.", 14, muted)
-            floating = control {
-                settings.edit().putBoolean("floating", !settings.getBoolean("floating", false)).apply()
-                ProbeService.current?.updateFloating()
-                render()
-            }
-            label("쇼츠·릴스에서 버튼을 눌러 자동 넘김을 켜거나 끄고, 끌어서 위치를 바꿔요.", 13, muted)
-            size = control {
-                choose("버튼 크기", listOf(44, 48, 56, 64), settings.getInt("size", 48), "dp") {
-                    settings.edit().putInt("size", it).apply()
-                }
-            }
-            opacity = control {
-                choose("버튼 선명도", listOf(40, 60, 80, 100), settings.getInt("opacity", 80), "%") {
-                    settings.edit().putInt("opacity", it).apply()
-                }
-            }
+            label("빠른 설정창을 내려 자동 넘김을 켜고 끌 수 있어요. 버튼을 옮기거나 빼려면 빠른 설정창에서 편집을 누르세요.", 13, muted)
         }
         panel.card().apply {
             label("재생 막대가 없는 릴스", 17, ink, true)
@@ -211,12 +196,6 @@ class MainActivity : Activity() {
             deadline == 0L -> "취침 타이머  ·  사용 안 함    ›"
             else -> "취침 타이머  ·  " + android.text.format.DateFormat.format("HH:mm", deadline) + "에 중지    ›"
         }
-        val shown = settings.getBoolean("floating", false)
-        floating.text = if (shown) "플로팅 버튼  ·  켜짐" else "플로팅 버튼  ·  꺼짐"
-        size.visibility = if (shown) android.view.View.VISIBLE else android.view.View.GONE
-        opacity.visibility = size.visibility
-        size.text = getString(R.string.button_size, settings.getInt("size", 48))
-        opacity.text = getString(R.string.button_opacity, settings.getInt("opacity", 80))
         delay.text = getString(R.string.idle_delay, durationLabel(settings.getInt("idleSeconds", 90)))
         access.text = if (service == null) "접근성  ·  필수  ·  꺼짐    ›" else "접근성  ·  필수  ·  켜짐    ›"
         notification.text = if (allowed) "알림 접근  ·  선택  ·  켜짐    ›" else "알림 접근  ·  선택  ·  꺼짐    ›"

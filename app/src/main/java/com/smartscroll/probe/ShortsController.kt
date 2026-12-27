@@ -10,6 +10,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 class ShortsController(private val service: AccessibilityService, private val log: (String) -> Unit) {
     private val detector = ShortsEnd()
     private var lastTime: ShortsTime? = null
+    val confirmingZero get() = detector.confirmingZero
+    val nearEnd get() = lastTime?.let { it.duration - it.position <= 2 } == true
 
     fun reset() {
         detector.reset()

@@ -67,6 +67,14 @@ class ReelEndTest {
             assertFalse(step(p, 50517))
     }
 
+    @Test fun earlyConfirmationAfterWrap() {
+        approach()
+        assertFalse(step(174))
+        assertTrue(detector.pending)
+        assertTrue(detector.sample(now + 180, 44820, 350))
+        assertFalse(detector.pending)
+    }
+
     @Test fun observedLoopOnce() {
         approach()
         assertFalse(step(174))

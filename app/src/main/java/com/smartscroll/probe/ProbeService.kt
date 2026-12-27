@@ -27,8 +27,6 @@ class ProbeService : AccessibilityService() {
         private set
     private val reels = ReelController(this, ::log)
     private val settings by lazy { getSharedPreferences("reels", MODE_PRIVATE) }
-    private val floating by lazy { FloatingControl(this) }
-    private var showButton = false
     private var deadline = 0L
     private var lastBlocked: Boolean? = null
     private val timer = Runnable { checkTimer() }
@@ -48,12 +46,6 @@ class ProbeService : AccessibilityService() {
         onChange?.invoke()
     }
 
-    fun updateFloating() {
-        showButton = settings.getBoolean("floating", false)
-        floating.hide()
-        resumeActiveWindow()
-    }
-
     fun updateDelay(seconds: Int) {
         reels.idleSeconds = seconds
     }
@@ -66,7 +58,6 @@ class ProbeService : AccessibilityService() {
 
     private fun restore() {
         running = settings.getBoolean("enabled", false)
-        showButton = settings.getBoolean("floating", false)
         deadline = settings.getLong("deadline", 0)
         checkTimer()
         updateDelay(settings.getInt("idleSeconds", 90))
@@ -126,7 +117,7 @@ class ProbeService : AccessibilityService() {
     }
 
     private fun activeRoot(): AccessibilityNodeInfo? {
-        if ((!running && !showButton) || !getSystemService(PowerManager::class.java).isInteractive ||
+        if (!running || !getSystemService(PowerManager::class.java).isInteractive ||
             getSystemService(KeyguardManager::class.java).isKeyguardLocked) return null
         return rootInActiveWindow?.takeIf { it.packageName?.toString() in targets }
     }
@@ -149,11 +140,11 @@ class ProbeService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (!running && !showButton) return
+        if (!running) return
         val pkg = event.packageName?.toString()
         if (pkg !in targets && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         resumeActiveWindow()
-        if (!running || app == null || pkg != app) return
+        if (app == null || pkg != app) return
         if (pkg == "com.instagram.android" && event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             event.itemCount >= 3000 && event.currentItemIndex in 0..event.itemCount &&
             event.source?.let(::resourceId) == "scrubber") {
@@ -194,19 +185,13 @@ class ProbeService : AccessibilityService() {
             val visible = root.findAccessibilityNodeInfosByViewId("$app:id/$viewer")
                 .singleOrNull { it.isVisibleToUser } != null
             val blocked = !visible || (if (instagram) reels.obstructed(root) else shorts.obstructed(root))
-            if (running && blocked != lastBlocked) {
+            if (blocked != lastBlocked) {
                 log("viewerVisible=$visible blocked=$blocked")
                 lastBlocked = blocked
             }
-            if (showButton && !blocked) {
-                val bounds = Rect().also(root::getBoundsInScreen)
-                floating.show(running, bounds.width(), bounds.height())
-            } else if (showButton) floating.hide()
-            if (!running || blocked) {
-                if (running) {
-                    reels.interrupt()
-                    shorts.reset()
-                }
+            if (blocked) {
+                reels.interrupt()
+                shorts.reset()
                 handler.postDelayed(this, 500)
                 return
             }
@@ -234,7 +219,13 @@ class ProbeService : AccessibilityService() {
                 }
                 shorts.tick(root, seek?.node)
             }
-            handler.postDelayed(this, 500)
+            val delay = when {
+                instagram && reels.confirmingLoop -> 180L
+                youtube && shorts.confirmingZero -> 140L
+                youtube && shorts.nearEnd -> 200L
+                else -> 500L
+            }
+            handler.postDelayed(this, delay)
         }
     }
 
@@ -285,7 +276,6 @@ class ProbeService : AccessibilityService() {
         reels.clear()
         shorts.clear()
         handler.removeCallbacks(tick)
-        if (showButton) floating.hide()
         if (app != null) {
             media.stop()
             bars.clear()

@@ -7,7 +7,8 @@ class ReelEnd {
     private var advanced = false
     private var soughtEnd = false
     private var heldAtEnd = false
-    private var pending = false
+    var pending = false
+        private set
     private var consumed = false
     private var eventTime = 0L
     private var eventLength = 0L

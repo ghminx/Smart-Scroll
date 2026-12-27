@@ -22,6 +22,8 @@ class ShortsEnd {
     private var advanced = false
     private var soughtEnd = false
     private var wrapped = false
+    var confirmingZero = false
+        private set
     private var requestedLength: Int? = null
 
     fun newPage() {
@@ -34,13 +36,21 @@ class ShortsEnd {
         advanced = false
         soughtEnd = false
         wrapped = false
+        confirmingZero = false
     }
 
     fun sample(now: Long, time: ShortsTime): Boolean {
         if (requestedLength == time.duration) return false
         requestedLength = null
         val last = previous
-        if (last == time) return false
+        if (last == time) {
+            if (!confirmingZero || now - changedAt < 120) return false
+            confirmingZero = false
+            if (now - changedAt > 600) return false
+            requestedLength = time.duration
+            return true
+        }
+        confirmingZero = false
         previous = time
         val elapsed = now - changedAt
         changedAt = now
@@ -51,6 +61,9 @@ class ShortsEnd {
             return false
         }
         val delta = time.position - last.position
+        // 탐색 도중 잠깐 나타나는 0초를 거르기 위해 연속 재생 직후에만 짧게 재확인
+        confirmingZero = advanced && last.position >= time.duration - 1 &&
+            time.position == 0 && elapsed <= 1600
         val trigger = wrapped && delta == 1 && time.position <= 2
         // 초 단위 반올림과 표본 간격으로 마지막 1초가 누락되는 경우 고려
         val tolerance = if (time.duration >= 15) 2 else 1
