@@ -26,21 +26,52 @@ class ProbeService : AccessibilityService() {
     var running = false
         private set
     private val reels = ReelController(this, ::log)
+    private val settings by lazy { getSharedPreferences("reels", MODE_PRIVATE) }
+    private val floating by lazy { FloatingControl(this) }
+    private var showButton = false
+    private var deadline = 0L
+    private var lastBlocked: Boolean? = null
+    private val timer = Runnable { checkTimer() }
+
+    private fun checkTimer() {
+        handler.removeCallbacks(timer)
+        if (deadline == 0L) return
+        val remaining = deadline - System.currentTimeMillis()
+        if (remaining <= 0) setEnabled(false)
+        else handler.postDelayed(timer, minOf(remaining, 60000L))
+    }
+
+    fun setSleep(minutes: Int) {
+        deadline = if (minutes > 0) System.currentTimeMillis() + minutes * 60000L else 0L
+        settings.edit().putLong("deadline", deadline).apply()
+        checkTimer()
+        onChange?.invoke()
+    }
+
+    fun updateFloating() {
+        showButton = settings.getBoolean("floating", false)
+        floating.hide()
+        resumeActiveWindow()
+    }
 
     fun updateDelay(seconds: Int) {
         reels.idleSeconds = seconds
     }
 
     fun setEnabled(enabled: Boolean) {
-        getSharedPreferences("reels", MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply()
+        settings.edit().putBoolean("enabled", enabled).remove("deadline").apply()
+        leave()
         restore()
     }
 
     private fun restore() {
-        val settings = getSharedPreferences("reels", MODE_PRIVATE)
         running = settings.getBoolean("enabled", false)
+        showButton = settings.getBoolean("floating", false)
+        deadline = settings.getLong("deadline", 0)
+        checkTimer()
         updateDelay(settings.getInt("idleSeconds", 90))
-        if (running) resumeActiveWindow() else leave()
+        resumeActiveWindow()
+        ScrollTile.refresh(this)
         onChange?.invoke()
     }
     private var app: String? = null
@@ -65,6 +96,7 @@ class ProbeService : AccessibilityService() {
 
     private val screenState = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            checkTimer()
             if (intent.action == Intent.ACTION_SCREEN_OFF) leave() else resumeActiveWindow()
         }
     }
@@ -83,7 +115,7 @@ class ProbeService : AccessibilityService() {
     }
 
     fun refreshAccess() {
-        app?.let { media.start(it) }
+        if (running) app?.let { media.start(it) }
         onChange?.invoke()
     }
 
@@ -94,7 +126,7 @@ class ProbeService : AccessibilityService() {
     }
 
     private fun activeRoot(): AccessibilityNodeInfo? {
-        if (!running || !getSystemService(PowerManager::class.java).isInteractive ||
+        if ((!running && !showButton) || !getSystemService(PowerManager::class.java).isInteractive ||
             getSystemService(KeyguardManager::class.java).isKeyguardLocked) return null
         return rootInActiveWindow?.takeIf { it.packageName?.toString() in targets }
     }
@@ -107,19 +139,28 @@ class ProbeService : AccessibilityService() {
             if (app != null) leave()
             app = target
 
-            log("window=entered screen=unknown")
-            media.start(target)
-            scan(root)
+            if (running) {
+                log("window=entered screen=unknown")
+                media.start(target)
+                scan(root)
+            }
             handler.postDelayed(tick, 500)
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (!running) return
+        if (!running && !showButton) return
         val pkg = event.packageName?.toString()
         if (pkg !in targets && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         resumeActiveWindow()
-        if (app == null || pkg != app) return
+        if (!running || app == null || pkg != app) return
+        if (pkg == "com.instagram.android" && event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            event.itemCount >= 3000 && event.currentItemIndex in 0..event.itemCount &&
+            event.source?.let(::resourceId) == "scrubber") {
+            reels.observeProgress(event.itemCount, event.currentItemIndex)
+            if (event.itemCount - event.currentItemIndex <= 500)
+                log("progressEvent length=${event.itemCount} position=${event.currentItemIndex}")
+        }
         log("event=${AccessibilityEvent.eventTypeToString(event.eventType)} uptimeMs=${event.eventTime}")
         if (event.eventType in interactions) {
             var pageMoved = false
@@ -127,7 +168,10 @@ class ProbeService : AccessibilityService() {
             if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
                 val source = event.source?.let(::resourceId)
                 log("scrollSource=$source dy=${event.scrollDeltaY} dx=${event.scrollDeltaX}")
-                pageMoved = source == "clips_viewer_view_pager" && kotlin.math.abs(event.scrollDeltaY) > 1
+                // 같은 길이의 다음 영상도 처리하되 작은 흔들림과 가로 이동은 제외
+                val vertical = kotlin.math.abs(event.scrollDeltaY) >= resources.displayMetrics.heightPixels * .15
+                pageMoved = source == "clips_viewer_view_pager" && vertical
+                if (source == "reel_recycler" && vertical) shorts.clear()
                 if (source != "clips_viewer_view_pager" && event.scrollDeltaY == 0 &&
                     source != "clips_carousel_viewpager") return
             }
@@ -144,19 +188,47 @@ class ProbeService : AccessibilityService() {
             val root = activeRoot() ?: return leave()
             if (root.packageName.toString() != app) return leave()
 
-            if (app == "com.instagram.android") reels.tick(root)
+            if (deadline != 0L && System.currentTimeMillis() >= deadline) return setEnabled(false)
+            val instagram = app == "com.instagram.android"
+            val viewer = if (instagram) "clips_viewer_view_pager" else "reel_recycler"
+            val visible = root.findAccessibilityNodeInfosByViewId("$app:id/$viewer")
+                .singleOrNull { it.isVisibleToUser } != null
+            val blocked = !visible || (if (instagram) reels.obstructed(root) else shorts.obstructed(root))
+            if (running && blocked != lastBlocked) {
+                log("viewerVisible=$visible blocked=$blocked")
+                lastBlocked = blocked
+            }
+            if (showButton && !blocked) {
+                val bounds = Rect().also(root::getBoundsInScreen)
+                floating.show(running, bounds.width(), bounds.height())
+            } else if (showButton) floating.hide()
+            if (!running || blocked) {
+                if (running) {
+                    reels.interrupt()
+                    shorts.reset()
+                }
+                handler.postDelayed(this, 500)
+                return
+            }
+            if (instagram) reels.tick(root)
 
             media.tick()
             val age = SystemClock.elapsedRealtime() - lastScan
-            if (dirty && age >= 2000) scan(root)
+            val youtube = app == "com.google.android.youtube"
+            if ((dirty && age >= 2000) || (youtube && bars.isEmpty() && age >= 1000)) scan(root)
             else for (bar in bars) {
                 if (!bar.node.refresh() || bar.node.packageName?.toString() != app) {
                     dirty = true
+                    if (youtube) {
+                        shorts.reset()
+                        bars.clear()
+                        break
+                    }
                     continue
                 }
                 read(bar, false)
             }
-            if (app == "com.google.android.youtube") {
+            if (youtube) {
                 val seek = bars.singleOrNull {
                     it.node.isVisibleToUser && it.node.className == "android.widget.SeekBar"
                 }
@@ -209,13 +281,15 @@ class ProbeService : AccessibilityService() {
     }
 
     private fun leave() {
+        lastBlocked = null
         reels.clear()
         shorts.clear()
-        handler.removeCallbacksAndMessages(null)
+        handler.removeCallbacks(tick)
+        if (showButton) floating.hide()
         if (app != null) {
             media.stop()
             bars.clear()
-            log("window=left")
+            if (running) log("window=left")
             app = null
             onChange?.invoke()
         }
@@ -224,11 +298,13 @@ class ProbeService : AccessibilityService() {
     override fun onInterrupt() = leave()
 
     private fun disconnect() {
+        handler.removeCallbacks(timer)
         running = false
         leave()
         if (current === this) {
             unregisterReceiver(screenState)
             current = null
+            ScrollTile.refresh(this)
             onChange?.invoke()
         }
     }

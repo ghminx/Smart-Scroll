@@ -15,6 +15,58 @@ class ReelEndTest {
         for (p in listOf(42992L, 43492L, 43992L, 44492L)) assertFalse(step(p))
     }
 
+    @Test fun seekEndBetweenSamplesRequiresPlayback() {
+        assertFalse(detector.sample(0, 30509, 22289))
+        detector.observe(381, 30509, 30508)
+        assertFalse(detector.sample(561, 30509, 60))
+        assertTrue(detector.sample(1091, 30509, 550))
+    }
+
+    @Test fun incompleteSeekEvidence() {
+        for ((time, length, position) in listOf(
+            Triple(100L, 30509L, 30508L),
+            Triple(800L, 30600L, 30600L),
+            Triple(800L, 30509L, 29800L)
+        )) {
+            detector.reset()
+            assertFalse(step(22289, 30509))
+            detector.observe(time, length, position)
+            assertFalse(step(60, 30509))
+            assertFalse(step(550, 30509))
+            now = 0
+        }
+    }
+
+    @Test fun seekBackAfterEndEvent() {
+        assertFalse(step(22289, 30509))
+        detector.observe(650, 30509, 30508)
+        detector.observe(800, 30509, 25000)
+        assertFalse(step(60, 30509))
+        assertFalse(step(550, 30509))
+    }
+
+    @Test fun repeatedFinalSampleAfterSeek() {
+        val trace = listOf(2579L, 29212L, 29396L, 29396L, 332L)
+        for (p in trace) assertFalse(step(p, 29396))
+        assertTrue(step(827, 29396))
+    }
+
+    @Test fun prolongedStopAtEnd() {
+        for (p in listOf(2579L, 29212L, 29396L, 29396L, 29396L, 332L, 827L))
+            assertFalse(step(p, 29396))
+    }
+
+    @Test fun seekCorrectionBeforeLoop() {
+        for (p in listOf(3025L, 21750L, 50517L, 50271L, 349L))
+            assertFalse(step(p, 50517))
+        assertTrue(step(841, 50517))
+    }
+
+    @Test fun rewindIsNotEndCorrection() {
+        for (p in listOf(3025L, 21750L, 50517L, 49000L, 349L, 841L))
+            assertFalse(step(p, 50517))
+    }
+
     @Test fun observedLoopOnce() {
         approach()
         assertFalse(step(174))

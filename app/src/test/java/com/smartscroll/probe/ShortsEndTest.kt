@@ -30,6 +30,16 @@ class ShortsEndTest {
         assertTrue(step(1))
     }
 
+    @Test fun consecutiveVideosWithSameDuration() {
+        for (p in listOf(3, 48, 49, 50, 51, 0)) assertFalse(step(p, 52))
+        assertTrue(step(1, 52))
+        detector.reset()
+        for (p in listOf(49, 50, 51, 0, 1)) assertFalse(step(p, 52))
+        detector.newPage()
+        for (p in listOf(7, 48, 49, 50, 51, 0)) assertFalse(step(p, 52))
+        assertTrue(step(1, 52))
+    }
+
     @Test fun rewindAndPauseAreNotLoops() {
         for (p in listOf(13, 14, 0, 1, 35, 36, 36, 36, 0, 1)) assertFalse(step(p))
     }

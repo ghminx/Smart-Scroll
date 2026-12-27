@@ -25,11 +25,24 @@ class SessionAccess : NotificationListenerService() {
 class MainActivity : Activity() {
     private val ink by lazy { getColor(R.color.brand_navy) }
     private val muted = Color.parseColor("#506672")
-    private val teal = Color.parseColor("#006D62")
     private val mint = Color.parseColor("#7DF2D1")
     private lateinit var state: TextView
     private lateinit var hint: TextView
     private lateinit var toggle: Button
+    private lateinit var sleep: Button
+    private lateinit var floating: Button
+    private lateinit var size: Button
+    private lateinit var opacity: Button
+
+    private fun choose(title: String, options: List<Int>, current: Int, unit: String, save: (Int) -> Unit) {
+        val labels = options.map { if (it == 0) "사용 안 함" else "$it$unit" }
+        android.app.AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(labels.toTypedArray(), options.indexOf(current)) { dialog, index ->
+                save(options[index])
+                dialog.dismiss()
+                render()
+            }.show()
+    }
 
     private lateinit var delay: Button
     private val settings by lazy { getSharedPreferences("reels", MODE_PRIVATE) }
@@ -101,7 +114,7 @@ class MainActivity : Activity() {
             toggle = control {
                 val service = ProbeService.current
                 if (service == null && settings.getBoolean("enabled", false))
-                    settings.edit().putBoolean("enabled", false).apply()
+                    settings.edit().putBoolean("enabled", false).remove("deadline").apply()
                 else if (service == null) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 else service.setEnabled(!service.running)
                 render()
@@ -111,11 +124,44 @@ class MainActivity : Activity() {
             }
         }
         panel.card().apply {
-            label("자동 넘김 대상", 17, ink, true)
-            label("Instagram 릴스", 15, teal, true)
-            label("영상이 끝나고 처음부터 다시 재생되면 넘겨요.", 14, muted)
-            label("YouTube 쇼츠", 15, teal, true)
-            label("재생 시간이 표시되는 쇼츠는 영상이 끝나면 넘겨요.", 14, muted)
+            label("시청 중 제어", 17, ink, true)
+            sleep = control {
+                choose("자동 넘김 중지 예약", listOf(0, 1, 15, 30, 45, 60, 90), -1, "분 후") {
+                    ProbeService.current?.setSleep(it)
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                control {
+                    getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
+                        ComponentName(this@MainActivity, ScrollTile::class.java), "Smart Scroll",
+                        android.graphics.drawable.Icon.createWithResource(this@MainActivity, R.drawable.ic_scroll),
+                        mainExecutor
+                    ) { result ->
+                        val message = when (result) {
+                            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "빠른 설정에 추가했어요."
+                            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "이미 추가되어 있어요."
+                            else -> "빠른 설정 편집에서 Smart Scroll을 추가할 수 있어요."
+                        }
+                        android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }.text = "빠른 설정에 버튼 추가    ＋"
+            } else label("빠른 설정 편집에서 Smart Scroll을 추가하세요.", 14, muted)
+            floating = control {
+                settings.edit().putBoolean("floating", !settings.getBoolean("floating", false)).apply()
+                ProbeService.current?.updateFloating()
+                render()
+            }
+            label("쇼츠·릴스에서 버튼을 눌러 자동 넘김을 켜거나 끄고, 끌어서 위치를 바꿔요.", 13, muted)
+            size = control {
+                choose("버튼 크기", listOf(44, 48, 56, 64), settings.getInt("size", 48), "dp") {
+                    settings.edit().putInt("size", it).apply()
+                }
+            }
+            opacity = control {
+                choose("버튼 선명도", listOf(40, 60, 80, 100), settings.getInt("opacity", 80), "%") {
+                    settings.edit().putInt("opacity", it).apply()
+                }
+            }
         }
         panel.card().apply {
             label("재생 막대가 없는 릴스", 17, ink, true)
@@ -158,6 +204,19 @@ class MainActivity : Activity() {
         val allowed = getSystemService(NotificationManager::class.java)
             .isNotificationListenerAccessGranted(ComponentName(this, SessionAccess::class.java))
         val running = service?.running ?: settings.getBoolean("enabled", false)
+        val deadline = settings.getLong("deadline", 0)
+        sleep.isEnabled = service != null && running
+        sleep.text = when {
+            !sleep.isEnabled -> "취침 타이머  ·  자동 넘김 시작 후 설정"
+            deadline == 0L -> "취침 타이머  ·  사용 안 함    ›"
+            else -> "취침 타이머  ·  " + android.text.format.DateFormat.format("HH:mm", deadline) + "에 중지    ›"
+        }
+        val shown = settings.getBoolean("floating", false)
+        floating.text = if (shown) "플로팅 버튼  ·  켜짐" else "플로팅 버튼  ·  꺼짐"
+        size.visibility = if (shown) android.view.View.VISIBLE else android.view.View.GONE
+        opacity.visibility = size.visibility
+        size.text = getString(R.string.button_size, settings.getInt("size", 48))
+        opacity.text = getString(R.string.button_opacity, settings.getInt("opacity", 80))
         delay.text = getString(R.string.idle_delay, durationLabel(settings.getInt("idleSeconds", 90)))
         access.text = if (service == null) "접근성  ·  필수  ·  꺼짐    ›" else "접근성  ·  필수  ·  켜짐    ›"
         notification.text = if (allowed) "알림 접근  ·  선택  ·  켜짐    ›" else "알림 접근  ·  선택  ·  꺼짐    ›"
@@ -170,8 +229,8 @@ class MainActivity : Activity() {
         hint.text = when {
             service == null && running -> "접근성을 켜면 자동 넘김이 다시 시작돼요."
             service == null -> "설치된 앱에서 Smart Scroll을 켜면 다음 영상으로 넘길 수 있어요."
-            running -> "화면이 잠기면 잠시 멈춰요. 재부팅 후에도 잠금을 풀면 다시 작동해요."
-            else -> "한 번 시작하면 앱을 옮길 때마다 다시 켤 필요가 없어요."
+            running -> "쇼츠와 릴스가 반복되면 다음 영상으로 넘겨요. 화면을 잠그면 잠시 멈춰요."
+            else -> "쇼츠와 릴스의 자동 넘김을 한 번에 켤 수 있어요."
         }
         toggle.text = when {
             running -> "자동 넘김 중지"

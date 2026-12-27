@@ -24,6 +24,11 @@ class ShortsEnd {
     private var wrapped = false
     private var requestedLength: Int? = null
 
+    fun newPage() {
+        requestedLength = null
+        reset()
+    }
+
     fun reset() {
         previous = null
         advanced = false

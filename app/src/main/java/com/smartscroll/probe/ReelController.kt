@@ -13,19 +13,26 @@ class ReelController(private val service: AccessibilityService, private val log:
             field = value
             idle.reset()
         }
-    private val panels = listOf("bottom_sheet_container", "comments_bottom_sheet",
+    private val panels = listOf("bottom_sheet_container", "clips_pause_button", "comments_bottom_sheet",
         "layout_comment_thread", "comment_thread_list", "direct_share_sheet",
         "share_sheet_container", "direct_share_recipients_recycler_view")
     private var waitingLength: Long? = null
     private var lastStatus = ""
+
+    fun observeProgress(length: Int, position: Int) {
+        detector.observe(SystemClock.elapsedRealtime(), length.toLong(), position.toLong())
+    }
+
     fun interrupt(pageMoved: Boolean = false) {
         detector.reset()
-        if (pageMoved) idle.newPage() else idle.reset()
+        if (pageMoved) {
+            waitingLength = null
+            idle.newPage()
+        } else idle.reset()
     }
 
     fun clear() {
         interrupt(pageMoved = true)
-        waitingLength = null
         lastStatus = ""
     }
 
@@ -39,7 +46,7 @@ class ReelController(private val service: AccessibilityService, private val log:
 
     private fun AccessibilityNodeInfo.visible(id: String) = nodes(id).singleOrNull { it.isVisibleToUser }
 
-    private fun obstructed(root: AccessibilityNodeInfo) =
+    fun obstructed(root: AccessibilityNodeInfo) =
         root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true ||
             panels.any { id -> root.nodes(id).any { it.isVisibleToUser } }
 
@@ -55,7 +62,7 @@ class ReelController(private val service: AccessibilityService, private val log:
         val area = Rect().also(pager::getBoundsInScreen)
         val screen = Rect().also(root::getBoundsInScreen)
         if (screen.isEmpty || area.height() < screen.height() * .70 ||
-            area.width() < screen.width() * .90 || obstructed(root)) return blocked("obstructed")
+            area.width() < screen.width() * .90) return blocked("obstructed")
         val bars = root.nodes("scrubber")
         if (bars.isEmpty()) {
             detector.reset()
@@ -87,14 +94,15 @@ class ReelController(private val service: AccessibilityService, private val log:
         }
         status("tracking length=$length")
         if (!detector.sample(SystemClock.elapsedRealtime(), length, current)) return false
-        // 같은 영상에서 재시도하지 않고 다른 길이의 영상이 관측될 때까지 대기
-        waitingLength = length
         val active = service.rootInActiveWindow
         if (active != root || active.packageName != "com.instagram.android" ||
             active.visible("clips_viewer_view_pager") != pager ||
             active.visible("scrubber") != bar || !bar.refresh() ||
-            bar.rangeInfo?.max != range.max || !bar.isVisibleToUser) return blocked("changed")
-        return scroll(pager, "loop length=$length position=$current")
+            bar.rangeInfo?.max != range.max || !bar.isVisibleToUser || obstructed(active)) return blocked("changed")
+        // 수락된 요청만 페이지 이동 또는 길이 변경 확인 전까지 차단
+        val accepted = scroll(pager, "loop length=$length position=$current")
+        if (accepted) waitingLength = length else detector.reset()
+        return accepted
     }
 
     private fun scroll(pager: AccessibilityNodeInfo, reason: String): Boolean {
