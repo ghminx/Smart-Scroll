@@ -56,6 +56,48 @@ class ShortsEndTest {
         assertFalse(step(1, 52))
     }
 
+    @Test fun cumulativeClockAfterPip() {
+        for (p in listOf(50, 51, 53, 54, 55)) assertFalse(step(p, 54))
+        assertTrue(step(56, 54))
+        for (p in 57..65) assertFalse(step(p, 54))
+    }
+
+    @Test fun resumeWithAlreadyOverdueClock() {
+        for (p in 114..116) {
+            now += 1000
+            val description = "0분 54초, 1분 ${p - 60}초"
+            val time = ShortsTime.parse(description, allowOverrun = true)
+            assertNotNull(time)
+            assertEquals(p == 116, detector.sample(now, time!!))
+        }
+    }
+
+    @Test fun overrunNeedsTwoAdvancesOnTheSamePage() {
+        for (p in listOf(34, 34, 35)) assertFalse(step(p, 34))
+        detector.newPage()
+        for (p in listOf(36, 37)) assertFalse(step(p, 34))
+        assertFalse(step(38, 33))
+        assertFalse(step(39, 33))
+        assertTrue(step(40, 33))
+    }
+
+    @Test fun stalledOrJumpingClockDoesNotTrigger() {
+        for (p in listOf(51, 52, 53, 102, 103, 103, 103, 104, 22, 55, 56)) assertFalse(step(p, 54))
+        detector.reset()
+        assertFalse(step(57, 54))
+        assertFalse(detector.sample(now + 200, ShortsTime(54, 58)))
+        assertFalse(detector.sample(now + 400, ShortsTime(54, 59)))
+    }
+
+    @Test fun sameLengthWithoutPageEventRecoversAfterPlayback() {
+        for (p in listOf(34, 35, 36, 0)) assertFalse(step(p))
+        assertTrue(step(1))
+        detector.reset()
+        for (p in 0..36) assertFalse(step(p))
+        assertFalse(step(0))
+        assertTrue(step(1))
+    }
+
     @Test fun rewindAndPauseAreNotLoops() {
         for (p in listOf(13, 14, 0, 1, 35, 36, 36, 36, 0, 1)) assertFalse(step(p))
     }

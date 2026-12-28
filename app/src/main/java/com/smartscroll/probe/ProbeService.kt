@@ -66,6 +66,8 @@ class ProbeService : AccessibilityService() {
         onChange?.invoke()
     }
     private var app: String? = null
+    private var inPip = false
+    private val retryWindow = Runnable { resumeActiveWindow() }
     private val handler = Handler(Looper.getMainLooper())
     private val shorts = ShortsController(this, ::log)
     private val media by lazy { MediaProbe(this, ::log) }
@@ -116,22 +118,29 @@ class ProbeService : AccessibilityService() {
         Log.i("SmartScrollProbe", "ms=${SystemClock.elapsedRealtime()} app=$target $message")
     }
 
-    private fun activeRoot(): AccessibilityNodeInfo? {
+    private data class Target(val root: AccessibilityNodeInfo, val pip: Boolean)
+
+    private fun activeWindow(): Target? {
         if (!running || !getSystemService(PowerManager::class.java).isInteractive ||
             getSystemService(KeyguardManager::class.java).isKeyguardLocked) return null
-        return rootInActiveWindow?.takeIf { it.packageName?.toString() in targets }
+        val active = rootInActiveWindow
+        if (active != null && active.packageName?.toString() in targets &&
+            active.window?.isInPictureInPictureMode == false) return Target(active, false)
+        return shorts.pipRoot()?.let { Target(it, true) }
     }
 
-    private fun resumeActiveWindow() {
-        val root = activeRoot() ?: return leave()
+    private fun resumeActiveWindow(window: Target? = activeWindow()) {
+        val root = window?.root ?: return leave()
+        handler.removeCallbacks(retryWindow)
         val target = root.packageName.toString()
 
-        if (app != target) {
+        if (app != target || inPip != window.pip) {
             if (app != null) leave()
             app = target
+            inPip = window.pip
 
             if (running) {
-                log("window=entered screen=unknown")
+                log("window=entered pip=$inPip screen=unknown")
                 media.start(target)
                 scan(root)
             }
@@ -142,8 +151,11 @@ class ProbeService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (!running) return
         val pkg = event.packageName?.toString()
-        if (pkg !in targets && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val windowsChanged = event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        if (pkg !in targets && !windowsChanged && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         resumeActiveWindow()
+        // 복귀 이벤트가 활성 창 생성보다 앞서는 경우 한 차례만 재확인
+        if (app == null && pkg in targets) handler.postDelayed(retryWindow, 400)
         if (app == null || pkg != app) return
         if (pkg == "com.instagram.android" && event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             event.itemCount >= 3000 && event.currentItemIndex in 0..event.itemCount &&
@@ -180,8 +192,13 @@ class ProbeService : AccessibilityService() {
 
     private val tick = object : Runnable {
         override fun run() {
-            val root = activeRoot() ?: return leave()
-            if (root.packageName.toString() != app) return leave()
+            val window = activeWindow() ?: run {
+                leave()
+                handler.postDelayed(retryWindow, 400)
+                return
+            }
+            val root = window.root
+            if (root.packageName.toString() != app || inPip != window.pip) return resumeActiveWindow(window)
 
             if (deadline != 0L && System.currentTimeMillis() >= deadline) return setEnabled(false)
             val instagram = app == "com.instagram.android"
@@ -204,7 +221,8 @@ class ProbeService : AccessibilityService() {
             media.tick()
             val age = SystemClock.elapsedRealtime() - lastScan
             val youtube = app == "com.google.android.youtube"
-            if ((dirty && age >= 2000) || (youtube && bars.isEmpty() && age >= 1000)) scan(root)
+            val rescan = (dirty && age >= 2000) || (youtube && bars.isEmpty() && age >= 1000)
+            if (rescan) scan(root)
             else for (bar in bars) {
                 if (!bar.node.refresh() || bar.node.packageName?.toString() != app) {
                     dirty = true
@@ -221,7 +239,10 @@ class ProbeService : AccessibilityService() {
                 val seek = bars.singleOrNull {
                     it.node.isVisibleToUser && it.node.className == "android.widget.SeekBar"
                 }
-                shorts.tick(root, seek?.node)
+                // 트리 재탐색 시 일시정지 시점의 캐시가 반환될 수 있어 새로 찾은 재생 막대만 갱신
+                val current = seek?.node?.takeIf { !rescan || it.refresh() }
+                if (current == null) dirty = true
+                shorts.tick(root, current, inPip)
             }
             val delay = when {
                 instagram && reels.confirmingLoop -> 180L
@@ -276,7 +297,9 @@ class ProbeService : AccessibilityService() {
     }
 
     private fun leave() {
+        handler.removeCallbacks(retryWindow)
         lastBlocked = null
+        inPip = false
         reels.clear()
         shorts.clear()
         handler.removeCallbacks(tick)
