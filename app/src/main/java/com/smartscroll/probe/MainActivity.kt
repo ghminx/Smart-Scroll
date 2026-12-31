@@ -4,7 +4,9 @@ import android.app.Activity
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.graphics.Color
 import android.graphics.Typeface
@@ -30,6 +32,41 @@ class MainActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var toggle: Button
     private lateinit var sleep: Button
+    private lateinit var battery: Button
+    private val samsung = android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    private val packageUri get() = Uri.fromParts("package", packageName, null)
+
+    private fun exempt() =
+        getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
+
+    private fun openSettings(vararg options: Intent) {
+        for (option in options) {
+            try {
+                startActivity(option)
+                return
+            } catch (_: android.content.ActivityNotFoundException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            }
+        }
+        android.widget.Toast.makeText(this, "휴대폰 설정에서 배터리 항목을 확인해 주세요.", android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun explainBattery() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("자동 넘김이 멈추지 않도록 설정할까요?")
+            .setMessage("다른 앱에서 영상을 볼 때 휴대폰이 Smart Scroll을 잠시 멈출 수 있어요. " +
+                "다음 화면에서 배터리 최적화 예외를 허용하면 중단을 줄일 수 있지만 배터리 사용량이 늘 수 있어요. " +
+                "허용하지 않아도 앱을 사용할 수 있어요.")
+            .setPositiveButton("설정 계속하기") { _, _ ->
+                openSettings(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri),
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+            }
+            .setNegativeButton("나중에", null)
+            .show()
+    }
 
     private fun choose(title: String, options: List<Int>, current: Int, unit: String, save: (Int) -> Unit) {
         val labels = options.map { if (it == 0) "사용 안 함" else "$it$unit" }
@@ -121,6 +158,21 @@ class MainActivity : Activity() {
             }
         }
         panel.card().apply {
+            label("배터리 설정  ·  선택", 17, ink, true)
+            battery = control {
+                if (exempt()) openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+                else explainBattery()
+            }
+            label("백그라운드에서 자동 넘김이 멈춘다면 배터리 제한을 확인하세요.", 14, muted)
+            if (samsung) {
+                control {
+                    openSettings(Intent("com.samsung.android.sm.ACTION_BATTERY").setPackage("com.samsung.android.lool"),
+                        Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Intent(Settings.ACTION_SETTINGS))
+                }.text = "삼성 배터리 설정 열기    ›"
+                label("‘제한 없음’이면 자동 절전 예외 목록에 표시되지 않을 수 있어요. 최적화를 유지하려면 배터리 → 백그라운드 앱 사용 제한 → 자동 절전 예외 앱에서 Smart Scroll을 추가하세요.", 14, muted)
+            }
+        }
+        panel.card().apply {
             label("시청 중 제어", 17, ink, true)
             sleep = control {
                 choose("자동 넘김 중지 예약", listOf(0, 1, 15, 30, 45, 60, 90), -1, "분 후") {
@@ -176,6 +228,10 @@ class MainActivity : Activity() {
             label("재생 상태 진단용이에요. 알림 내용은 읽지 않으며 꺼도 자동 넘김은 작동해요.", 14, muted)
         }
         setContentView(scroll)
+        if (!settings.getBoolean("batteryIntroShown", false)) {
+            settings.edit().putBoolean("batteryIntroShown", true).apply()
+            if (!exempt()) explainBattery()
+        }
     }
 
     override fun onResume() {
@@ -191,6 +247,7 @@ class MainActivity : Activity() {
 
     private fun render() {
         val service = ProbeService.current
+        battery.text = if (exempt()) "배터리 최적화  ·  예외 적용됨    ›" else "배터리 최적화 예외 요청    ›"
         val allowed = getSystemService(NotificationManager::class.java)
             ?.isNotificationListenerAccessGranted(ComponentName(this, SessionAccess::class.java)) == true
         val running = service?.running ?: settings.getBoolean("enabled", false)

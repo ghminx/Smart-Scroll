@@ -12,6 +12,53 @@ class ShortsEndTest {
         return detector.sample(now, ShortsTime(duration, position))
     }
 
+    @Test fun recordedFreezeFollowedByLoop() {
+        val positions = listOf(1, 2, 3, 4, 12, 0, 1)
+        val times = listOf(2792L, 3836L, 4369L, 5401L, 13408L, 13630L, 15754L)
+        for (i in positions.indices) {
+            assertEquals(i == positions.lastIndex, detector.sample(times[i], ShortsTime(13, positions[i])))
+        }
+        assertFalse(detector.sample(16798L, ShortsTime(13, 2)))
+    }
+
+    @Test fun gapAcrossEndRequiresPlaybackAfterRestart() {
+        for (p in 99..101) assertFalse(step(p, 104))
+        assertFalse(detector.sample(now + 5000, ShortsTime(104, 2)))
+        assertTrue(detector.sample(now + 6000, ShortsTime(104, 3)))
+    }
+
+    @Test fun pauseOrSeekDoesNotBridgeGap() {
+        for (p in 2..4) assertFalse(step(p, 13))
+        for (i in 1..8) assertFalse(detector.sample(now + i * 1000L, ShortsTime(13, 4)))
+        assertFalse(detector.sample(now + 8200, ShortsTime(13, 12)))
+        assertFalse(detector.sample(now + 8500, ShortsTime(13, 0)))
+        assertFalse(detector.sample(now + 9500, ShortsTime(13, 1)))
+    }
+
+    @Test fun inconsistentGapOrPageChangeDoesNotTrigger() {
+        for (reset in listOf(true, false)) {
+            detector.newPage()
+            for (p in 2..4) assertFalse(step(p, 13))
+            if (reset) detector.reset()
+            now += if (reset) 8000 else 4000
+            assertFalse(detector.sample(now, ShortsTime(13, 12)))
+            assertFalse(detector.sample(now + 220, ShortsTime(13, 0)))
+            assertFalse(step(1, 13))
+        }
+    }
+
+    @Test fun gapDoesNotBridgeDifferentDurationsOrRepeatedZero() {
+        for (p in 99..101) assertFalse(step(p, 104))
+        assertFalse(detector.sample(now + 5000, ShortsTime(105, 2)))
+        assertFalse(detector.sample(now + 6000, ShortsTime(105, 3)))
+        detector.newPage()
+        now += 6000
+        for (p in 99..101) assertFalse(step(p, 104))
+        assertFalse(detector.sample(now + 3000, ShortsTime(104, 0)))
+        assertFalse(detector.sample(now + 3500, ShortsTime(104, 0)))
+        assertFalse(detector.sample(now + 8000, ShortsTime(104, 1)))
+    }
+
     @Test fun koreanSeekBar() {
         assertEquals(ShortsTime(68, 7), ShortsTime.parse("1분 8초, 0분 7초"))
         assertNull(ShortsTime.parse("0분 60초, 0분 2초"))

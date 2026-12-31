@@ -210,7 +210,10 @@ class ProbeService : AccessibilityService() {
         private var heartbeat = 0L
         override fun run() {
             val now = SystemClock.elapsedRealtime()
-            if (lastTick != 0L && now - lastTick > 1400) record("tickGapMs=${now - lastTick}")
+            if (lastTick != 0L && now - lastTick > 1400) {
+                record("tickGapMs=${now - lastTick}")
+                dirty = true
+            }
             lastTick = now
             if (now - heartbeat >= 10000) {
                 record("heartbeat app=$app blocked=$lastBlocked")
