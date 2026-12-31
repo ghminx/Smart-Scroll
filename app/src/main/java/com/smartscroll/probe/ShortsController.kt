@@ -34,10 +34,26 @@ class ShortsController(private val service: AccessibilityService, private val lo
     private val panels = listOf("app_engagement_panel", "engagement_panel_content",
         "design_bottom_sheet", "bottom_sheet_list", "reel_feedback_pause")
 
-    fun obstructed(root: AccessibilityNodeInfo) =
-        root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isEditable == true ||
-            panels.any { id -> root.findAccessibilityNodeInfosByViewId("com.google.android.youtube:id/$id")
-                .any { it.isVisibleToUser } }
+    fun obstruction(root: AccessibilityNodeInfo): String? {
+        val input = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (input != null && input.isEditable && input.isVisibleToUser) return "input_focus"
+        val screen = Rect().also(root::getBoundsInScreen)
+        if (screen.isEmpty) return "empty_window"
+        for (id in panels) {
+            for (node in root.findAccessibilityNodeInfosByViewId("com.google.android.youtube:id/$id")) {
+                if (!node.isVisibleToUser) continue
+                // 전환 중 캐시가 남아 있으면 현재 상태를 확인할 때까지 제스처 보류
+                if (!node.refresh()) return "refresh_failed:$id"
+                if (!node.isVisibleToUser) continue
+                val bounds = Rect().also(node::getBoundsInScreen)
+                if (!bounds.intersect(screen)) continue
+                if (coversShorts(id, bounds.width(), bounds.height(), screen.width(), screen.height())) {
+                    return "$id:${bounds.width()}x${bounds.height()}"
+                }
+            }
+        }
+        return null
+    }
 
     fun pipRoot(): AccessibilityNodeInfo? {
         val window = service.windows.singleOrNull { it.isInPictureInPictureMode } ?: return null
@@ -71,8 +87,17 @@ class ShortsController(private val service: AccessibilityService, private val lo
             return clear()
         }
         if (active != root || active.packageName != "com.google.android.youtube" ||
-            active.visible("reel_recycler") != pager || active.visible("reel_time_bar") == null ||
-            active.window?.isInPictureInPictureMode != inPip || obstructed(active) ||
+            active.window?.isInPictureInPictureMode != inPip) {
+            log("shorts cancelled=window_changed")
+            return clear()
+        }
+        val reason = obstruction(active)
+        if (reason != null) {
+            log("shorts cancelled=blocked reason=$reason")
+            return clear()
+        }
+        if (active.visible("reel_recycler") != pager || active.visible("reel_time_bar") == null ||
+            active.visible("reel_player_page_container") == null ||
             !seek.refresh() || !seek.isVisibleToUser ||
             ShortsTime.parse(seek.contentDescription, allowOverrun = true) != time) {
             log("shorts cancelled=recheck")

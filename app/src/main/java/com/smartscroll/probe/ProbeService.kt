@@ -31,7 +31,7 @@ class ProbeService : AccessibilityService() {
     private val reels = ReelController(this, ::log)
     private val settings by lazy { getSharedPreferences("reels", MODE_PRIVATE) }
     private var deadline = 0L
-    private var lastBlocked: Boolean? = null
+    private var lastBlockReason: String? = null
     private val timer = Runnable { checkTimer() }
 
     private fun checkTimer() {
@@ -216,7 +216,7 @@ class ProbeService : AccessibilityService() {
             }
             lastTick = now
             if (now - heartbeat >= 10000) {
-                record("heartbeat app=$app blocked=$lastBlocked")
+                record("heartbeat app=$app reason=$lastBlockReason")
                 heartbeat = now
             }
             val window = activeWindow() ?: run {
@@ -232,10 +232,17 @@ class ProbeService : AccessibilityService() {
             val viewer = if (instagram) "clips_viewer_view_pager" else "reel_recycler"
             val visible = root.findAccessibilityNodeInfosByViewId("$app:id/$viewer")
                 .singleOrNull { it.isVisibleToUser } != null
-            val blocked = !visible || (if (instagram) reels.obstructed(root) else shorts.obstructed(root))
-            if (blocked != lastBlocked) {
-                log("viewerVisible=$visible blocked=$blocked")
-                lastBlocked = blocked
+            // 공유창이 별도 창으로 열리면 뷰어가 사라지므로 패널 원인을 우선 기록
+            val reason = when {
+                !instagram -> shorts.obstruction(root)
+                visible && reels.obstructed(root) -> "reels_panel"
+                else -> null
+            } ?: if (visible) "clear" else "viewer_missing_or_multiple"
+            val blocked = reason != "clear"
+            if (reason != lastBlockReason) {
+                log("viewerVisible=$visible blocked=$blocked reason=$reason")
+                if (!blocked) dirty = true
+                lastBlockReason = reason
             }
             if (blocked) {
                 reels.interrupt()
@@ -325,7 +332,7 @@ class ProbeService : AccessibilityService() {
     private fun leave() {
         handler.removeCallbacks(retryWindow)
         tick.lastTick = 0L
-        lastBlocked = null
+        lastBlockReason = null
         inPip = false
         reels.clear()
         shorts.clear()
