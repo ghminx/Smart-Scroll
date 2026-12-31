@@ -29,7 +29,7 @@ class MediaProbe(context: Context, private val log: (String) -> Unit) {
     fun start(app: String) {
         stop()
         target = app
-        if (!notifications.isNotificationListenerAccessGranted(access)) {
+        if (manager == null || notifications?.isNotificationListenerAccessGranted(access) != true) {
             log("media=permission_missing")
             return
         }
@@ -98,7 +98,7 @@ class MediaProbe(context: Context, private val log: (String) -> Unit) {
     }
 
     fun tick() {
-        if (listening && !notifications.isNotificationListenerAccessGranted(access)) {
+        if (listening && notifications?.isNotificationListenerAccessGranted(access) != true) {
             stop()
             log("media=permission_revoked")
             return
@@ -122,7 +122,7 @@ class MediaProbe(context: Context, private val log: (String) -> Unit) {
     }
 
     fun stop() {
-        if (listening) manager.removeOnActiveSessionsChangedListener(listener)
+        if (listening) manager?.removeOnActiveSessionsChangedListener(listener)
         listening = false
         target = null
         detach()

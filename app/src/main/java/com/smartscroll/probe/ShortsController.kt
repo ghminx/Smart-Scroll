@@ -13,6 +13,11 @@ class ShortsController(private val service: AccessibilityService, private val lo
     val confirmingZero get() = detector.confirmingZero
     val nearEnd get() = lastTime?.let { it.duration - it.position in -2..2 } == true
 
+    private fun missing(reason: String) {
+        log("shorts missing=$reason")
+        reset()
+    }
+
     fun reset() {
         detector.reset()
         lastTime = null
@@ -45,25 +50,34 @@ class ShortsController(private val service: AccessibilityService, private val lo
 
     fun tick(root: AccessibilityNodeInfo, seek: AccessibilityNodeInfo?, inPip: Boolean) {
         if (seek == null || !seek.isVisibleToUser ||
-            seek.packageName != "com.google.android.youtube") return reset()
-        val time = ShortsTime.parse(seek.contentDescription, allowOverrun = true) ?: return reset()
-        val pager = root.visible("reel_recycler") ?: return reset()
+            seek.packageName != "com.google.android.youtube") return missing("seek")
+        val time = ShortsTime.parse(seek.contentDescription, allowOverrun = true) ?: return missing("time")
+        val pager = root.visible("reel_recycler") ?: return missing("pager")
         val area = Rect().also(pager::getBoundsInScreen)
         val screen = Rect().also(root::getBoundsInScreen)
         val bounds = Rect().also(seek::getBoundsInScreen)
-        if (area.isEmpty || area.height() < screen.height() * .70 ||
+        if (screen.isEmpty || !area.intersect(screen) || area.left < 0 || area.top < 0 ||
+            area.height() < screen.height() * .70 ||
             bounds.centerY() < screen.top + screen.height() * .70 ||
             bounds.width() < screen.width() * .75 || root.visible("reel_time_bar") == null ||
-            root.visible("reel_player_page_container") == null) return reset()
-        if (time != lastTime) log("shorts duration=${time.duration} position=${time.position}")
+            root.visible("reel_player_page_container") == null) return missing("layout")
+        val request = detector.sample(SystemClock.elapsedRealtime(), time)
+        log("shorts duration=${time.duration} position=${time.position} state=${detector.state}")
         lastTime = time
-        if (!detector.sample(SystemClock.elapsedRealtime(), time)) return
-        val active = (if (inPip) pipRoot() else service.rootInActiveWindow) ?: return clear()
+        if (!request) return
+        log("shorts end_detected")
+        val active = (if (inPip) pipRoot() else service.rootInActiveWindow) ?: run {
+            log("shorts cancelled=no_window")
+            return clear()
+        }
         if (active != root || active.packageName != "com.google.android.youtube" ||
             active.visible("reel_recycler") != pager || active.visible("reel_time_bar") == null ||
             active.window?.isInPictureInPictureMode != inPip || obstructed(active) ||
             !seek.refresh() || !seek.isVisibleToUser ||
-            ShortsTime.parse(seek.contentDescription, allowOverrun = true) != time) return clear()
+            ShortsTime.parse(seek.contentDescription, allowOverrun = true) != time) {
+            log("shorts cancelled=recheck")
+            return clear()
+        }
         // PiP에서 화면 좌표를 사용하면 다른 앱이 조작될 수 있어 쇼츠 목록 자체에만 요청
         if (inPip) {
             val accepted = pager.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
@@ -77,7 +91,10 @@ class ShortsController(private val service: AccessibilityService, private val lo
         }
         val swipe = GestureDescription.StrokeDescription(path, 0, 280)
         val gesture = GestureDescription.Builder().addStroke(swipe).build()
-        val accepted = service.dispatchGesture(gesture, null, null)
+        val accepted = service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription) = log("shorts gesture=completed")
+            override fun onCancelled(gestureDescription: GestureDescription) = log("shorts gesture=cancelled")
+        }, null)
         if (!accepted) clear()
         log("shorts request accepted=$accepted duration=${time.duration}")
     }

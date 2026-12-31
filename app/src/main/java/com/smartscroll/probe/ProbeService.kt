@@ -17,6 +17,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 class ProbeService : AccessibilityService() {
     companion object {
+        // 서비스 재연결이나 자동 넘김 재시작 후에도 같은 프로세스에서만 최근 기록 유지
+        private val history = DiagnosticHistory()
+
         var current: ProbeService? = null
             private set
         var onChange: (() -> Unit)? = null
@@ -58,6 +61,7 @@ class ProbeService : AccessibilityService() {
 
     private fun restore() {
         running = settings.getBoolean("enabled", false)
+        record("restore enabled=$running")
         deadline = settings.getLong("deadline", 0)
         checkTimer()
         updateDelay(settings.getInt("idleSeconds", 90))
@@ -95,9 +99,6 @@ class ProbeService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
-        serviceInfo = serviceInfo.apply {
-            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
-        }
         if (current !== this) registerReceiver(screenState, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -112,7 +113,20 @@ class ProbeService : AccessibilityService() {
         onChange?.invoke()
     }
 
+    private fun record(message: String) {
+        history.record(SystemClock.elapsedRealtime(), message)
+    }
+
+    override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>) {
+        if (args.firstOrNull() != "smart-scroll") return
+        val entries = history.snapshot()
+        writer.println("SmartScrollDiag now=${SystemClock.elapsedRealtime()} enabled=$running app=$app pip=$inPip pending=${handler.hasCallbacks(tick)} count=${entries.size}")
+        entries.forEach { writer.println(it) }
+    }
+
     private fun log(message: String) {
+        if (message.startsWith("shorts ") || message.startsWith("window=") ||
+            message.startsWith("viewerVisible=") || message.startsWith("reels=")) record("$app $message")
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val target = app ?: return
         Log.i("SmartScrollProbe", "ms=${SystemClock.elapsedRealtime()} app=$target $message")
@@ -121,8 +135,8 @@ class ProbeService : AccessibilityService() {
     private data class Target(val root: AccessibilityNodeInfo, val pip: Boolean)
 
     private fun activeWindow(): Target? {
-        if (!running || !getSystemService(PowerManager::class.java).isInteractive ||
-            getSystemService(KeyguardManager::class.java).isKeyguardLocked) return null
+        if (!running || getSystemService(PowerManager::class.java)?.isInteractive != true ||
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false) return null
         val active = rootInActiveWindow
         if (active != null && active.packageName?.toString() in targets &&
             active.window?.isInPictureInPictureMode == false) return Target(active, false)
@@ -132,7 +146,7 @@ class ProbeService : AccessibilityService() {
     private fun resumeActiveWindow(window: Target? = activeWindow()) {
         val root = window?.root ?: return leave()
         handler.removeCallbacks(retryWindow)
-        val target = root.packageName.toString()
+        val target = root.packageName?.toString()?.takeIf { it in targets } ?: return leave()
 
         if (app != target || inPip != window.pip) {
             if (app != null) leave()
@@ -182,6 +196,7 @@ class ProbeService : AccessibilityService() {
                 if (source != "clips_viewer_view_pager" && event.scrollDeltaY == 0 &&
                     source != "clips_carousel_viewpager") return
             }
+            record("interaction type=${event.eventType} dy=${event.scrollDeltaY}")
             shorts.reset()
             reels.interrupt(pageMoved)
             media.interaction = true
@@ -191,14 +206,23 @@ class ProbeService : AccessibilityService() {
     }
 
     private val tick = object : Runnable {
+        var lastTick = 0L
+        private var heartbeat = 0L
         override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            if (lastTick != 0L && now - lastTick > 1400) record("tickGapMs=${now - lastTick}")
+            lastTick = now
+            if (now - heartbeat >= 10000) {
+                record("heartbeat app=$app blocked=$lastBlocked")
+                heartbeat = now
+            }
             val window = activeWindow() ?: run {
                 leave()
                 handler.postDelayed(retryWindow, 400)
                 return
             }
             val root = window.root
-            if (root.packageName.toString() != app || inPip != window.pip) return resumeActiveWindow(window)
+            if (root.packageName?.toString() != app || inPip != window.pip) return resumeActiveWindow(window)
 
             if (deadline != 0L && System.currentTimeMillis() >= deadline) return setEnabled(false)
             val instagram = app == "com.instagram.android"
@@ -269,8 +293,7 @@ class ProbeService : AccessibilityService() {
             if (node.packageName?.toString() != app) continue
             val id = resourceId(node)
             if (id != null && marker.containsMatchIn(id) && node.isVisibleToUser) markers.add(id)
-            val name = node.className.toString()
-            if (node.rangeInfo != null || name.endsWith("SeekBar") || name.endsWith("ProgressBar")) {
+            if (isProgressNode(node.className, node.rangeInfo != null)) {
                 val bar = Bar(node, previous.find { it.node == node }?.progress ?: Progress())
                 bars.add(bar)
                 read(bar, true)
@@ -298,6 +321,7 @@ class ProbeService : AccessibilityService() {
 
     private fun leave() {
         handler.removeCallbacks(retryWindow)
+        tick.lastTick = 0L
         lastBlocked = null
         inPip = false
         reels.clear()
@@ -312,9 +336,13 @@ class ProbeService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = leave()
+    override fun onInterrupt() {
+        record("interrupt")
+        leave()
+    }
 
     private fun disconnect() {
+        record("disconnect")
         handler.removeCallbacks(timer)
         running = false
         leave()

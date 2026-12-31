@@ -1,5 +1,9 @@
 package com.smartscroll.probe
 
+// 클래스명이 없는 노드도 범위 정보가 있으면 진행률 관측 대상으로 유지
+internal fun isProgressNode(className: CharSequence?, hasRange: Boolean): Boolean =
+    hasRange || className?.endsWith("SeekBar") == true || className?.endsWith("ProgressBar") == true
+
 fun fraction(value: Double, min: Double, max: Double): Double? =
     if (min.isFinite() && max.isFinite() && max > min && value in min..max)
         (value - min) / (max - min) else null

@@ -132,7 +132,12 @@ class MainActivity : Activity() {
             label("빠른 설정 버튼  ·  선택", 17, ink, true)
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 control {
-                    getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
+                    val statusBar = getSystemService(android.app.StatusBarManager::class.java)
+                    if (statusBar == null) {
+                        android.widget.Toast.makeText(this@MainActivity, "빠른 설정 편집에서 직접 추가해 주세요.", android.widget.Toast.LENGTH_SHORT).show()
+                        return@control
+                    }
+                    statusBar.requestAddTileService(
                         ComponentName(this@MainActivity, ScrollTile::class.java), "Smart Scroll",
                         android.graphics.drawable.Icon.createWithResource(this@MainActivity, R.drawable.ic_scroll),
                         mainExecutor
@@ -187,7 +192,7 @@ class MainActivity : Activity() {
     private fun render() {
         val service = ProbeService.current
         val allowed = getSystemService(NotificationManager::class.java)
-            .isNotificationListenerAccessGranted(ComponentName(this, SessionAccess::class.java))
+            ?.isNotificationListenerAccessGranted(ComponentName(this, SessionAccess::class.java)) == true
         val running = service?.running ?: settings.getBoolean("enabled", false)
         val deadline = settings.getLong("deadline", 0)
         sleep.isEnabled = service != null && running

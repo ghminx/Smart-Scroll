@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProgressTest {
+    @Test fun missingClassNameKeepsRangeInformation() {
+        org.junit.Assert.assertFalse(isProgressNode(null, false))
+        org.junit.Assert.assertTrue(isProgressNode(null, true))
+    }
+
+    @Test fun recognizesProgressClassesWithoutRange() {
+        org.junit.Assert.assertTrue(isProgressNode(StringBuilder("android.widget.SeekBar"), false))
+        org.junit.Assert.assertTrue(isProgressNode("android.widget.ProgressBar", false))
+        org.junit.Assert.assertFalse(isProgressNode("android.view.View", false))
+    }
+
     private val probe = Progress()
     private var time = 0L
     private fun next(value: Double?, id: String? = "a", playing: Boolean = true, touch: Boolean = false) =

@@ -8,8 +8,8 @@ android {
     defaultConfig {
         minSdk = 29
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.7.4"
+        versionCode = 14
+        versionName = "0.7.6"
     }
 }
 dependencies {

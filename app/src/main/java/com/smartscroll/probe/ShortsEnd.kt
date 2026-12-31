@@ -28,6 +28,17 @@ class ShortsEnd {
         private set
     private var requestedLength: Int? = null
 
+    val state: String
+        get() = when {
+            requestedLength != null -> "waiting_page"
+            confirmingZero -> "confirm_zero"
+            wrapped -> "wrapped"
+            advancedPastEnd -> "past_end"
+            advanced -> "playing"
+            soughtEnd -> "seek_end"
+            else -> "observing"
+        }
+
     fun newPage() {
         requestedLength = null
         reset()
