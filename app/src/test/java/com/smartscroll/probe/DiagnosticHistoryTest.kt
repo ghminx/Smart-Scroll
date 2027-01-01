@@ -15,7 +15,7 @@ class DiagnosticHistoryTest {
     }
 
     @Test fun keepsLatestEntriesInOrder() {
-        repeat(1803) { history.record(it.toLong(), "position=$it") }
-        assertEquals((3..1802).map { "$it position=$it" }, history.snapshot())
+        repeat(12_003) { history.record(it.toLong(), "position=$it") }
+        assertEquals((3..12_002).map { "$it position=$it" }, history.snapshot())
     }
 }

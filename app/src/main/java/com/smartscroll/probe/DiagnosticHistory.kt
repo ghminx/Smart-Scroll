@@ -7,7 +7,7 @@ internal class DiagnosticHistory {
 
     fun record(now: Long, message: String) {
         if (message == lastRecord && now - lastRecordedAt < 5000) return
-        if (entries.size == 1800) entries.removeFirst()
+        if (entries.size == 12_000) entries.removeFirst()
         entries.addLast("$now $message")
         lastRecord = message
         lastRecordedAt = now

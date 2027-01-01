@@ -261,7 +261,6 @@ class ProbeService : AccessibilityService() {
                 if (!bar.node.refresh() || bar.node.packageName?.toString() != app) {
                     dirty = true
                     if (youtube) {
-                        shorts.reset()
                         bars.clear()
                         break
                     }
@@ -275,7 +274,10 @@ class ProbeService : AccessibilityService() {
                 }
                 // 트리 재탐색 시 일시정지 시점의 캐시가 반환될 수 있어 새로 찾은 재생 막대만 갱신
                 val current = seek?.node?.takeIf { !rescan || it.refresh() }
-                if (current == null) dirty = true
+                if (current == null) {
+                    dirty = true
+                    bars.clear()
+                }
                 shorts.tick(root, current, inPip)
             }
             val delay = when {

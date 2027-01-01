@@ -12,6 +12,83 @@ class ShortsEndTest {
         return detector.sample(now, ShortsTime(duration, position))
     }
 
+    @Test fun missingBeforeLastTwoSecondsNeedsConfirmation() {
+        for (p in 32..33) assertFalse(step(p))
+        assertTrue(detector.missing(now + 1000))
+        now += 1000
+        assertFalse(step(35))
+        assertFalse(step(0))
+        assertTrue(step(1))
+    }
+
+    @Test fun shortClipRecoversAfterServiceGap() {
+        for (p in 2..4) assertFalse(step(p, 5))
+        assertFalse(detector.sample(now + 3000, ShortsTime(5, 2)))
+        assertTrue(detector.sample(now + 4000, ShortsTime(5, 3)))
+    }
+
+    @Test fun briefMissingBarKeepsEndUntilPlaybackResumes() {
+        for (p in 33..35) assertFalse(step(p))
+        assertTrue(detector.missing(now + 500))
+        assertTrue(detector.missing(now + 1500))
+        now += 1000
+        assertFalse(step(0))
+        assertTrue(step(1))
+        assertFalse(step(2))
+    }
+
+    @Test fun missedZeroAndOneNeedFollowingAdvance() {
+        val events = mutableListOf<String>()
+        val end = ShortsEnd { events.add(it) }
+        assertFalse(end.sample(0, ShortsTime(37, 35)))
+        assertFalse(end.sample(1000, ShortsTime(37, 36)))
+        assertTrue(end.missing(1600))
+        assertFalse(end.sample(3400, ShortsTime(37, 2)))
+        assertTrue(end.sample(4400, ShortsTime(37, 3)))
+        assertEquals("restart=confirmed", events.last())
+    }
+
+    @Test fun missedLastTwoSecondsWithConsistentClock() {
+        for (p in 32..34) assertFalse(step(p))
+        assertFalse(detector.sample(now + 2300, ShortsTime(37, 0)))
+        assertTrue(detector.sample(now + 3300, ShortsTime(37, 1)))
+    }
+
+    @Test fun repeatedMissingDoesNotExtendGracePeriod() {
+        for (p in 34..36) assertFalse(step(p))
+        assertTrue(detector.missing(now + 1000))
+        assertTrue(detector.missing(now + 2500))
+        assertFalse(detector.missing(now + 2501))
+        assertFalse(detector.sample(now + 3000, ShortsTime(37, 2)))
+        assertFalse(detector.sample(now + 4000, ShortsTime(37, 3)))
+    }
+
+    @Test fun lateReturnOrInteractionInvalidatesPriorSamples() {
+        for (mode in listOf("late", "interaction", "page", "duration")) {
+            detector.newPage()
+            for (p in 34..36) assertFalse(step(p))
+            assertTrue(detector.missing(now + 500))
+            if (mode == "interaction") detector.reset()
+            if (mode == "page") detector.newPage()
+            val duration = if (mode == "duration") 38 else 37
+            now += if (mode == "late") 3000 else 2400
+            assertFalse(detector.sample(now, ShortsTime(duration, 2)))
+            assertFalse(step(3, duration))
+        }
+    }
+
+    @Test fun inconsistentRewindAndPausedRestartDoNotAdvance() {
+        for (p in 33..34) assertFalse(step(p))
+        assertFalse(step(0))
+        assertFalse(step(1))
+        for (p in 34..36) assertFalse(step(p))
+        now += 1200
+        assertFalse(step(2))
+        assertFalse(step(2))
+        assertFalse(step(2))
+        assertFalse(step(3))
+    }
+
     @Test fun recordedFreezeFollowedByLoop() {
         val positions = listOf(1, 2, 3, 4, 12, 0, 1)
         val times = listOf(2792L, 3836L, 4369L, 5401L, 13408L, 13630L, 15754L)

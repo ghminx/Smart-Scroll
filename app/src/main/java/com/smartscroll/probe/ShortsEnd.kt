@@ -17,7 +17,8 @@ data class ShortsTime(val duration: Int, val position: Int) {
     }
 }
 
-class ShortsEnd {
+class ShortsEnd(private val log: (String) -> Unit = {}) {
+    private var interrupted = false
     private var previous: ShortsTime? = null
     private var changedAt = 0L
     private var sampledAt = 0L
@@ -47,7 +48,21 @@ class ShortsEnd {
         reset()
     }
 
+    // 마지막 정상 표본 기준으로 제한해 연속 누락 시 유예 시간 연장 방지
+    fun missing(now: Long): Boolean {
+        if (previous == null) return false
+        if (now - sampledAt > 2500) {
+            log("tracking=expired gapMs=${now - sampledAt}")
+            reset()
+            return false
+        }
+        interrupted = true
+        confirmingZero = false
+        return true
+    }
+
     fun reset() {
+        interrupted = false
         previous = null
         restartAfterGap = false
         advancedPastEnd = false
@@ -58,6 +73,14 @@ class ShortsEnd {
     }
 
     fun sample(now: Long, time: ShortsTime): Boolean {
+        if (interrupted) {
+            val gap = now - sampledAt
+            val sameLength = previous?.duration == time.duration
+            val keep = sameLength && gap <= 2500
+            log("tracking=returned gapMs=$gap sameLength=$sameLength retained=$keep")
+            if (!keep) reset()
+            interrupted = false
+        }
         val last = previous
         // 같은 위치를 계속 관측한 일시정지와 서비스 자체의 관측 공백을 구분
         val gap = now - sampledAt
@@ -87,7 +110,27 @@ class ShortsEnd {
         changedAt = now
         val confirmRestart = restartAfterGap
         restartAfterGap = false
+        // 종료 직전과 재시작 직후 표본이 함께 빠진 경우 실제 경과와 후속 재생으로 확인
+        if (last != null && last.duration == time.duration && wasMoving &&
+            last.position in (time.duration - 3)..time.duration && time.position in 0..2 &&
+            time.position < last.position && elapsed in 150..6400 &&
+            (gap > 2600 || (time.duration >= 6 && elapsed <= 2600 &&
+                (time.position == 2 || last.position == time.duration - 3)))) {
+            val expected = (time.duration - last.position + time.position) * 1000L
+            if (kotlin.math.abs(expected - elapsed) <= 1400) {
+                log("restart=candidate from=${last.position} to=${time.position} elapsedMs=$elapsed")
+                restartAfterGap = true
+                advanced = false
+                advancedPastEnd = false
+                soughtEnd = false
+                wrapped = false
+                return false
+            }
+        }
         if (last == null || last.duration != time.duration || elapsed !in 150..2600) {
+            if (last != null && last.duration == time.duration && time.position < last.position) {
+                log("restart=timing_mismatch from=${last.position} to=${time.position} elapsedMs=$elapsed gapMs=$gap")
+            }
             advanced = false
             advancedPastEnd = false
             soughtEnd = false
@@ -97,13 +140,17 @@ class ShortsEnd {
                 val delta = time.position - last.position
                 // 복귀 시각이 재생 위치와 맞는 경우만 인정하고, 경과 시간만으로는 넘기지 않음
                 advanced = delta > 0 && kotlin.math.abs(delta * 1000L - elapsed) <= 1400
-                restartAfterGap = last.position >= time.duration - 3 && time.position <= 2 &&
-                    delta < 0 && kotlin.math.abs((time.duration + delta) * 1000L - elapsed) <= 1400
             }
             return false
         }
         val delta = time.position - last.position
-        if (confirmRestart && delta == 1 && elapsed in 400..2200) return request(time.duration)
+        if (confirmRestart && delta == 1 && elapsed in 400..2200) {
+            log("restart=confirmed")
+            return request(time.duration)
+        }
+        if (confirmRestart || (wrapped && delta != 1)) {
+            log("restart=unconfirmed delta=$delta elapsedMs=$elapsed")
+        }
         // PiP 복귀 후 누적되는 재생 시각은 종료 이후 1초씩 두 번 연속 진행한 경우에만 인정
         val advancingPastEnd = last.position >= time.duration && delta == 1 && elapsed in 400..1600
         val overrun = advancedPastEnd && advancingPastEnd
@@ -122,8 +169,14 @@ class ShortsEnd {
         val tolerance = if (time.duration >= 15) 2 else 1
         wrapped = (advanced || soughtEnd) && last.position >= time.duration - tolerance &&
             time.position <= 1 && delta < 0
+        if (delta < 0 && !wrapped) {
+            log("restart=rejected from=${last.position} to=${time.position} advanced=$advanced elapsedMs=$elapsed")
+        }
+        // 1초 표본 하나를 건너뛴 경우 빠른 탐색과 구분하고 다음 진행까지 확인
+        val skippedSecond = advanced && delta == 2 && elapsed in 1500..2600
         advanced = delta == 1
-        soughtEnd = delta > 1 && time.position >= time.duration - 1
+        soughtEnd = (delta > 1 && time.position >= time.duration - 1) ||
+            (skippedSecond && time.duration >= 15 && time.position == time.duration - 2)
         return trigger && request(time.duration)
     }
 

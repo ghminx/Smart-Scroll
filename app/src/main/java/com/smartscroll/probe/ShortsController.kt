@@ -8,14 +8,20 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 
 class ShortsController(private val service: AccessibilityService, private val log: (String) -> Unit) {
-    private val detector = ShortsEnd()
+    private val detector = ShortsEnd { log("shorts $it") }
     private var lastTime: ShortsTime? = null
     val confirmingZero get() = detector.confirmingZero
     val nearEnd get() = lastTime?.let { it.duration - it.position in -2..2 } == true
 
     private fun missing(reason: String) {
-        log("shorts missing=$reason")
-        reset()
+        if (reason == "seek" || reason == "time") {
+            val retained = detector.missing(SystemClock.elapsedRealtime())
+            log("shorts missing=$reason retained=$retained")
+            if (!retained) lastTime = null
+        } else {
+            log("shorts missing=$reason retained=false")
+            reset()
+        }
     }
 
     fun reset() {
